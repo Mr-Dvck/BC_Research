@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #111112;
+  --color-foreground: #f4f4f5;
+  --color-surface: #1c1c1e;
+  --color-accent: #2563eb;
+  --color-muted: #a1a1aa;
+  --color-border: rgba(255, 255, 255, 0.08);
+  
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular;
+  
+  --radius-card: 12px;
+  --radius-pill: 999px;
+}
+
+:root {
+  --background: #111112;
+  --foreground: #f4f4f5;
+}
+
+body {
+  background-color: var(--background);
+  background-image: radial-gradient(circle at 2px 2px, rgba(255,255,255,0.03) 1px, transparent 0);
+  background-size: 32px 32px;
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  h1, h2, h3, h4 {
+    @apply font-sans font-bold tracking-tight text-foreground;
+  }
+  
+  p {
+    @apply text-muted leading-relaxed;
+  }
+}
+
+.glass-panel {
+  @apply bg-surface border border-border rounded-card transition-all duration-200;
+}
+
+.glass-panel:hover {
+  @apply border-[rgba(255,255,255,0.16)] shadow-xl;
+}
