@@ -1,0 +1,63 @@
+name: Daily Cross-Source Intelligence Ingestion
+
+on:
+  schedule:
+    # 06:00 ET (11:00 UTC) daily
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Optional limit on companies polled (blank = all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ingest-and-score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install pipeline dependencies
+        run: pip install -r pipeline/requirements.txt
+
+      - name: Ingest public ATS job boards (Greenhouse, Lever, Ashby)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -n "${{ github.event.inputs.limit }}" ]; then
+            python pipeline/ingest_ats.py --limit "${{ github.event.inputs.limit }}"
+          else
+            python pipeline/ingest_ats.py
+          fi
+
+      - name: Ingest SEC EDGAR 8-K filings & State WARN notices
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          if [ -n "${{ github.event.inputs.limit }}" ]; then
+            python pipeline/ingest_sec_warn.py --limit "${{ github.event.inputs.limit }}"
+          else
+            python pipeline/ingest_sec_warn.py
+          fi
+
+      - name: Compute daily BC Signal Scores & dispatch Pro alerts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+        run: python pipeline/score_signals.py --send-alerts
