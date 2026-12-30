@@ -19,11 +19,11 @@ export const metadata: Metadata = {
     process.env.NEXT_PUBLIC_SITE_URL || "https://bcresearch.net"
   ),
   title: {
-    default: "BC Research | Corporate Hiring-Freeze & Layoff Signal Intelligence",
+    default: "BC Research | Corporate Hiring & Layoff Signal Tracker",
     template: "%s | BC Research",
   },
   description:
-    "Spot corporate hiring freezes and restructuring risk 30–90 days early by joining public ATS job boards (Greenhouse, Lever, Ashby), SEC EDGAR 8-K filings, and State WARN Act notices.",
+    "Daily cross-source corporate tracking joining public ATS job boards (Greenhouse, Lever, Ashby), SEC EDGAR Form 8-K filings, and New York WARN Act layoff notices (NY only).",
 };
 
 export default function RootLayout({

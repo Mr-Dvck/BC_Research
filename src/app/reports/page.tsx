@@ -7,7 +7,7 @@ import { WeeklyDigestForm } from "@/components/WeeklyDigestForm";
 export const metadata: Metadata = {
   title: "Data Breakdowns & Field Reports",
   description:
-    "Original cross-source corporate intelligence studies joining public ATS job boards, SEC EDGAR 8-K filings, and State WARN Act notices.",
+    "Methodology notes and cross-source corporate tracking reports joining public ATS job boards, SEC EDGAR 8-K filings, and New York WARN Act notices (NY only).",
 };
 
 export default function ReportsIndexPage() {
@@ -23,8 +23,9 @@ export default function ReportsIndexPage() {
           Cross-Source Data Breakdowns
         </h1>
         <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
-          Public findings from our daily tracking of 400+ tech and public
-          companies across ATS boards, SEC EDGAR, and WARN filings.
+          Public methodology notes and findings from our daily tracking of 400+
+          tech and public companies across ATS boards, SEC EDGAR, and New York
+          WARN filings (NY only).
         </p>
       </header>
 
@@ -81,9 +82,9 @@ export default function ReportsIndexPage() {
 
       <section className="rounded-2xl p-8 bg-[#15171e] border border-amber-400/25 space-y-4">
         <h2 className="text-xl font-bold text-white">
-          Get the next breakdown in your inbox first
+          Join the waitlist for upcoming reports
         </h2>
-        <WeeklyDigestForm />
+        <WeeklyDigestForm buttonLabel="Join the waitlist" />
       </section>
     </main>
   );

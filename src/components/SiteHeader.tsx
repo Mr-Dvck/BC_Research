@@ -34,16 +34,10 @@ export function SiteHeader() {
             Pricing
           </Link>
           <Link
-            href="/briefs"
-            className="hidden sm:inline hover:text-white transition-colors"
-          >
-            Custom Briefs
-          </Link>
-          <Link
             href="/pricing"
             className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-bold transition-colors"
           >
-            Pro Alerts
+            Join Waitlist
           </Link>
         </nav>
       </div>

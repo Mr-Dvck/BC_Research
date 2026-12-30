@@ -75,7 +75,11 @@ def fetch_ashby(ats_slug: str, session: requests.Session) -> dict[str, Any] | No
         return None
     resp.raise_for_status()
     data = resp.json()
-    jobs = data.get("jobs") or []
+    jobs = [
+        j
+        for j in (data.get("jobs") or [])
+        if isinstance(j, dict) and j.get("isListed", True) is not False
+    ]
     return _aggregate_jobs(
         jobs,
         dept_fn=lambda j: j.get("department") or j.get("team"),
@@ -168,7 +172,7 @@ def _filter_seed_rows(
     if slug:
         rows = [r for r in rows if r.get("slug") == slug or r.get("ats_slug") == slug]
     if limit is not None:
-        rows = rows[:limit]
+        rows = rows[: max(0, limit)]
     return rows
 
 
@@ -262,7 +266,10 @@ def main() -> int:
         query = query.eq("ats_provider", args.provider)
     if args.slug:
         query = query.eq("slug", args.slug)
-    if args.limit:
+    if args.limit is not None:
+        if args.limit <= 0:
+            logger.info("Limit is <= 0; nothing to ingest.")
+            return 0
         query = query.limit(args.limit)
     companies = query.execute().data or []
 
@@ -303,6 +310,17 @@ def main() -> int:
         time.sleep(RATE_LIMIT_DELAY_S)
 
     logger.info("ATS ingestion finished: %d upserted, %d skipped/failed.", upserted, failed)
+    total_attempted = len(companies)
+    if total_attempted == 0 or upserted == 0:
+        logger.error("ATS ingestion failed loudly: 0 snapshots upserted out of %d companies.", total_attempted)
+        return 1
+    if total_attempted >= 10 and (failed / total_attempted) > 0.6:
+        logger.error(
+            "ATS ingestion failed loudly: excessive failure rate (%d/%d failed).",
+            failed,
+            total_attempted,
+        )
+        return 1
     return 0
 
 

@@ -5,8 +5,12 @@ import { Mail, CheckCircle2, AlertCircle } from "lucide-react";
 
 export function WeeklyDigestForm({
   compact = false,
+  buttonLabel = "Join the waitlist",
+  placeholder = "you@company.com",
 }: {
   compact?: boolean;
+  buttonLabel?: string;
+  placeholder?: string;
 }) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">(
@@ -29,12 +33,12 @@ export function WeeklyDigestForm({
       const data = await res.json();
       if (!res.ok) {
         setStatus("error");
-        setMessage(data.error || "Could not subscribe. Please try again.");
+        setMessage(data.error || "Could not join the waitlist. Please try again.");
         return;
       }
       setStatus("success");
       setMessage(
-        data.message || "You're in. Watch your inbox every Monday morning."
+        data.message || "You're on the waitlist. We'll notify you when alerts open."
       );
       setEmail("");
     } catch {
@@ -55,8 +59,8 @@ export function WeeklyDigestForm({
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
-            aria-label="Work email for Monday Hiring-Freeze Digest"
+            placeholder={placeholder}
+            aria-label="Work email to join the waitlist"
             className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#0e0f13] border border-white/15 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/60"
           />
         </div>
@@ -65,7 +69,7 @@ export function WeeklyDigestForm({
           disabled={status === "loading"}
           className="px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-black font-mono text-xs font-bold uppercase tracking-wider transition-colors shrink-0 cursor-pointer"
         >
-          {status === "loading" ? "Subscribing..." : "Get Free Digest"}
+          {status === "loading" ? "Joining..." : buttonLabel}
         </button>
       </div>
 

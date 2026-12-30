@@ -16,16 +16,28 @@ export function HiringTrendChart({
 }: {
   snapshots: JobSnapshotRow[];
 }) {
-  if (!snapshots.length) {
+  if (snapshots.length < 2) {
+    const baseline = snapshots[0];
     return (
-      <div className="h-60 rounded-xl bg-[#0e0f13] border border-white/10 flex flex-col items-center justify-center text-center px-6 space-y-2">
+      <div className="h-60 rounded-xl bg-[#0e0f13] border border-white/10 flex flex-col items-center justify-center text-center px-6 space-y-2.5">
         <div className="text-xs font-mono uppercase tracking-wider text-amber-300">
-          Baseline Tracking Armed
+          {baseline
+            ? `Day-1 Baseline Recorded (${baseline.snapshot_date})`
+            : "Baseline Tracking Armed"}
         </div>
+        {baseline ? (
+          <div className="text-sm font-mono text-white">
+            {baseline.total_open_roles} open roles indexed
+            <span className="text-zinc-400">
+              {" "}
+              ({baseline.dept_breakdown?.engineering ?? 0} Eng ·{" "}
+              {baseline.dept_breakdown?.sales_gtm ?? 0} Sales/GTM)
+            </span>
+          </div>
+        ) : null}
         <p className="text-xs text-zinc-400 max-w-md">
-          Daily ATS snapshots accumulate at 06:00 ET. As snapshots build,
-          7-day, 14-day, and 90-day hiring velocity curves render automatically
-          here.
+          Daily ATS snapshots accumulate at 06:00 ET. Velocity curves render
+          automatically once at least two daily snapshots are recorded.
         </p>
       </div>
     );
@@ -40,7 +52,7 @@ export function HiringTrendChart({
 
   return (
     <div className="h-64 w-full">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <AreaChart data={data} margin={{ top: 10, right: 10, left: -12, bottom: 0 }}>
           <defs>
             <linearGradient id="bcTotalFill" x1="0" y1="0" x2="0" y2="1">

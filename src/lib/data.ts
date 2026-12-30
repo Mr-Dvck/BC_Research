@@ -92,10 +92,26 @@ export async function getSignalMovers(): Promise<{
     })
     .slice(0, 10);
 
-  const fastestExpanding = [...scored]
+  const expandingCandidates = scored.filter(
+    (c) => c.status !== "HIGH_RISK" && c.status !== "FREEZE_WATCH"
+  );
+  const positiveOrExpanding = expandingCandidates.filter(
+    (c) =>
+      c.status === "EXPANDING" ||
+      (c.delta_30d_pct !== null && c.delta_30d_pct > 0) ||
+      (c.delta_7d_pct !== null && c.delta_7d_pct > 0)
+  );
+  const expandingPool =
+    positiveOrExpanding.length > 0 ? positiveOrExpanding : expandingCandidates;
+
+  const fastestExpanding = [...expandingPool]
     .sort((a, b) => {
-      const deltaDiff = (b.delta_30d_pct ?? -999) - (a.delta_30d_pct ?? -999);
-      if (deltaDiff !== 0) return deltaDiff;
+      const aExp = a.status === "EXPANDING" ? 1 : 0;
+      const bExp = b.status === "EXPANDING" ? 1 : 0;
+      if (bExp !== aExp) return bExp - aExp;
+      const aDelta = a.delta_30d_pct ?? a.delta_7d_pct ?? -999;
+      const bDelta = b.delta_30d_pct ?? b.delta_7d_pct ?? -999;
+      if (bDelta !== aDelta) return bDelta - aDelta;
       return (b.total_open_roles ?? 0) - (a.total_open_roles ?? 0);
     })
     .slice(0, 10);
@@ -103,7 +119,7 @@ export async function getSignalMovers(): Promise<{
   return {
     steepestDrops: steepestDrops.length > 0 ? steepestDrops : all.slice(0, 10),
     fastestExpanding:
-      fastestExpanding.length > 0 ? fastestExpanding : all.slice(10, 20),
+      scored.length > 0 ? fastestExpanding : all.slice(10, 20),
     trackedCount: all.length,
     scoredCount: scored.length,
   };

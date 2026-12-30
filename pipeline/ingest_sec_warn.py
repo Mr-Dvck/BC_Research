@@ -265,11 +265,16 @@ def fetch_ny_warn_notices(
 def main() -> int:
     configure_logging()
     parser = argparse.ArgumentParser(description="Ingest SEC EDGAR 8-K and WARN notices.")
-    parser.add_argument("--limit", type=int, default=None, help="Limit number of CIK companies polled.")
+    parser.add_argument("--limit", type=int, default=None, help="Limit number of companies polled.")
     parser.add_argument("--days", type=int, default=90, help="Lookback window in days.")
+    parser.add_argument("--skip-sec", action="store_true", help="Skip SEC EDGAR 8-K fetch.")
     parser.add_argument("--skip-warn", action="store_true", help="Skip State WARN Act fetch.")
     parser.add_argument("--dry-run", action="store_true", help="Fetch without writing to Supabase.")
     args = parser.parse_args()
+
+    if args.skip_sec and args.skip_warn:
+        logger.info("Both --skip-sec and --skip-warn specified; nothing to ingest.")
+        return 0
 
     sec_session = requests.Session()
     sec_session.headers.update(
@@ -285,23 +290,48 @@ def main() -> int:
         import json
 
         seed_rows = json.loads(SEED_PATH.read_text(encoding="utf-8"))
-        cik_rows = [r for r in seed_rows if r.get("cik")]
-        if args.limit:
-            cik_rows = cik_rows[: args.limit]
         total_found = 0
-        for idx, row in enumerate(cik_rows, start=1):
-            try:
-                payload = fetch_edgar_submissions(row["cik"], sec_session)
-                if payload:
-                    filings = extract_relevant_8k_filings(
-                        payload, cik=row["cik"], company_id=idx, days=args.days
-                    )
-                    total_found += len(filings)
-                    logger.info("[DRY-RUN] %s (CIK %s): %d relevant 8-K filings", row["name"], row["cik"], len(filings))
-            except Exception as exc:
-                logger.warning("[DRY-RUN] SEC error for %s: %s", row["slug"], exc)
-            time.sleep(SEC_RATE_DELAY_S)
-        logger.info("SEC dry-run finished: %d relevant 8-K filings found across %d companies.", total_found, len(cik_rows))
+        if not args.skip_sec:
+            cik_rows = [r for r in seed_rows if r.get("cik")]
+            if args.limit is not None:
+                cik_rows = cik_rows[: max(0, args.limit)]
+            for idx, row in enumerate(cik_rows, start=1):
+                try:
+                    payload = fetch_edgar_submissions(row["cik"], sec_session)
+                    if payload:
+                        filings = extract_relevant_8k_filings(
+                            payload, cik=row["cik"], company_id=idx, days=args.days
+                        )
+                        total_found += len(filings)
+                        logger.info(
+                            "[DRY-RUN] %s (CIK %s): %d relevant 8-K filings",
+                            row["name"],
+                            row["cik"],
+                            len(filings),
+                        )
+                except Exception as exc:
+                    logger.warning("[DRY-RUN] SEC error for %s: %s", row["slug"], exc)
+                time.sleep(SEC_RATE_DELAY_S)
+            logger.info(
+                "SEC dry-run finished: %d relevant 8-K filings found across %d companies.",
+                total_found,
+                len(cik_rows),
+            )
+
+        if not args.skip_warn:
+            dry_companies = [{"id": idx, **row} for idx, row in enumerate(seed_rows, start=1)]
+            if args.limit is not None:
+                dry_companies = dry_companies[: max(0, args.limit)]
+            warn_session = requests.Session()
+            warn_session.headers.update({"User-Agent": DEFAULT_USER_AGENT})
+            notices = fetch_ny_warn_notices(
+                dry_companies, warn_session, days=max(args.days, 90)
+            )
+            logger.info(
+                "WARN dry-run finished: %d matching notices found across %d companies.",
+                len(notices),
+                len(dry_companies),
+            )
         return 0
 
     supabase = get_supabase_client()
@@ -315,41 +345,57 @@ def main() -> int:
         or []
     )
 
-    cik_companies = [c for c in all_companies if c.get("cik")]
-    if args.limit:
-        cik_companies = cik_companies[: args.limit]
-
     sec_upserted = 0
-    for comp in cik_companies:
-        try:
-            payload = fetch_edgar_submissions(comp["cik"], sec_session)
-            if payload:
-                filings = extract_relevant_8k_filings(
-                    payload,
-                    cik=comp["cik"],
-                    company_id=comp["id"],
-                    days=args.days,
-                )
-                if filings:
-                    supabase.table("sec_filings").upsert(
-                        filings, on_conflict="accession_no"
-                    ).execute()
-                    sec_upserted += len(filings)
-                    logger.info("Saved %d 8-K filings for %s", len(filings), comp["slug"])
-        except Exception as exc:
-            logger.warning("SEC error for %s: %s", comp["slug"], exc)
-        time.sleep(SEC_RATE_DELAY_S)
+    sec_errors = 0
+    if not args.skip_sec:
+        cik_companies = [c for c in all_companies if c.get("cik")]
+        if args.limit is not None:
+            cik_companies = cik_companies[: max(0, args.limit)]
+
+        for comp in cik_companies:
+            try:
+                payload = fetch_edgar_submissions(comp["cik"], sec_session)
+                if payload:
+                    filings = extract_relevant_8k_filings(
+                        payload,
+                        cik=comp["cik"],
+                        company_id=comp["id"],
+                        days=args.days,
+                    )
+                    if filings:
+                        supabase.table("sec_filings").upsert(
+                            filings, on_conflict="accession_no"
+                        ).execute()
+                        sec_upserted += len(filings)
+                        logger.info("Saved %d 8-K filings for %s", len(filings), comp["slug"])
+            except Exception as exc:
+                sec_errors += 1
+                logger.warning("SEC error for %s: %s", comp["slug"], exc)
+            time.sleep(SEC_RATE_DELAY_S)
+
+        if cik_companies and sec_errors == len(cik_companies):
+            logger.error(
+                "SEC EDGAR ingestion failed loudly: all %d CIK requests failed.",
+                len(cik_companies),
+            )
+            return 1
 
     warn_upserted = 0
     if not args.skip_warn:
+        warn_companies = (
+            all_companies[: max(0, args.limit)]
+            if (args.skip_sec and args.limit is not None)
+            else all_companies
+        )
         warn_session = requests.Session()
         warn_session.headers.update({"User-Agent": DEFAULT_USER_AGENT})
-        notices = fetch_ny_warn_notices(all_companies, warn_session, days=max(args.days, 90))
+        notices = fetch_ny_warn_notices(warn_companies, warn_session, days=max(args.days, 90))
         if notices:
+            deduped_notices = list({n["notice_hash"]: n for n in notices}.values())
             supabase.table("warn_notices").upsert(
-                notices, on_conflict="notice_hash"
+                deduped_notices, on_conflict="notice_hash"
             ).execute()
-            warn_upserted = len(notices)
+            warn_upserted = len(deduped_notices)
 
     logger.info(
         "SEC/WARN ingestion complete: %d SEC filings, %d WARN notices upserted.",

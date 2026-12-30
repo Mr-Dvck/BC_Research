@@ -582,3 +582,210 @@ def test_ingest_sec_warn_edgar_8k_parser_offline() -> None:
     assert accessions == {"0001108524-26-000101", "0001108524-26-000104"}
     for row in rows:
         assert row["edgar_url"].startswith("https://www.sec.gov/Archives/edgar/data/1108524/")
+
+
+# ---------------------------------------------------------------------------
+# 5. score_signals.py CLI (--dry-run, --limit) & weekly digest builders
+# ---------------------------------------------------------------------------
+
+
+class _FakeQuery:
+    def __init__(self, table_name: str, db: dict[str, list[dict[str, Any]]], recorder: dict[str, Any]):
+        self.table_name = table_name
+        self.db = db
+        self.recorder = recorder
+        self._limit: int | None = None
+        self._eq: list[tuple[str, Any]] = []
+        self._gte: list[tuple[str, Any]] = []
+        self._in: list[tuple[str, list[Any]]] = []
+
+    def select(self, *_args: Any, **_kwargs: Any) -> "_FakeQuery":
+        return self
+
+    def eq(self, col: str, val: Any) -> "_FakeQuery":
+        self._eq.append((col, val))
+        return self
+
+    def gte(self, col: str, val: Any) -> "_FakeQuery":
+        self._gte.append((col, val))
+        return self
+
+    def in_(self, col: str, vals: list[Any]) -> "_FakeQuery":
+        self._in.append((col, list(vals)))
+        return self
+
+    def order(self, *_args: Any, **_kwargs: Any) -> "_FakeQuery":
+        return self
+
+    def limit(self, n: int) -> "_FakeQuery":
+        self._limit = n
+        return self
+
+    def upsert(self, rows: list[dict[str, Any]], **_kwargs: Any) -> "_FakeQuery":
+        self.recorder.setdefault("upserts", []).append((self.table_name, rows))
+        return self
+
+    def execute(self) -> Any:
+        rows = list(self.db.get(self.table_name, []))
+        for col, val in self._eq:
+            rows = [r for r in rows if r.get(col) == val]
+        for col, val in self._gte:
+            rows = [r for r in rows if str(r.get(col, "")) >= str(val)]
+        for col, vals in self._in:
+            rows = [r for r in rows if r.get(col) in vals]
+        if self._limit is not None:
+            rows = rows[: self._limit]
+        self.recorder.setdefault("select_limits", {})[self.table_name] = self._limit
+        return type("Resp", (), {"data": rows})()
+
+
+class _FakeSupabase:
+    def __init__(self, db: dict[str, list[dict[str, Any]]]):
+        self.db = db
+        self.recorder: dict[str, Any] = {}
+
+    def table(self, name: str) -> _FakeQuery:
+        return _FakeQuery(name, self.db, self.recorder)
+
+
+def test_select_weekly_digest_movers_and_build_html() -> None:
+    score_mod = _import_pipeline_module("score_signals")
+    company_map = {
+        1: {"id": 1, "slug": "alpha-co", "name": "Alpha Co"},
+        2: {"id": 2, "slug": "beta-inc", "name": "Beta & <Co>"},
+        3: {"id": 3, "slug": "gamma-labs", "name": "Gamma Labs"},
+        4: {"id": 4, "slug": "delta-sys", "name": "Delta Sys"},
+        5: {"id": 5, "slug": "epsilon-ai", "name": "Epsilon AI"},
+        6: {"id": 6, "slug": "zeta-cloud", "name": "Zeta Cloud"},
+    }
+    scored_rows = [
+        {"company_id": 1, "risk_score": 25, "status": "STABLE", "delta_30d_pct": -10.0, "delta_7d_pct": -4.0, "signals_json": {"total_open_roles": 40, "bullets": ["Note 1"]}},
+        {"company_id": 2, "risk_score": 78, "status": "HIGH_RISK", "delta_30d_pct": -35.0, "delta_7d_pct": -15.0, "signals_json": {"total_open_roles": 12, "bullets": ["<script>alert(1)</script>"]}},
+        {"company_id": 3, "risk_score": 50, "status": "FREEZE_WATCH", "delta_30d_pct": -22.0, "delta_7d_pct": -8.0, "signals_json": {"total_open_roles": 20, "bullets": ["Freeze watch"]}},
+        {"company_id": 4, "risk_score": 50, "status": "FREEZE_WATCH", "delta_30d_pct": -30.0, "delta_7d_pct": -12.0, "signals_json": {"total_open_roles": 15, "bullets": ["Steeper drop"]}},
+        {"company_id": 5, "risk_score": 10, "status": "STABLE", "delta_30d_pct": -2.0, "delta_7d_pct": 0.0, "signals_json": {"total_open_roles": 50, "bullets": ["Stable"]}},
+        {"company_id": 6, "risk_score": 65, "status": "HIGH_RISK", "delta_30d_pct": -42.0, "delta_7d_pct": -20.0, "signals_json": {"total_open_roles": 8, "bullets": ["WARN filed"]}},
+        {"company_id": 999, "risk_score": 99, "status": "HIGH_RISK", "delta_30d_pct": -90.0, "delta_7d_pct": -50.0, "signals_json": {}},
+    ]
+
+    movers = score_mod.select_weekly_digest_movers(scored_rows, company_map, top_n=5)
+    assert len(movers) == 5
+    # Ordered by highest risk_score desc, then steepest delta asc (4 beats 3 at risk 50)
+    assert [m["slug"] for m in movers] == [
+        "beta-inc",
+        "zeta-cloud",
+        "delta-sys",
+        "gamma-labs",
+        "alpha-co",
+    ]
+
+    digest_html = score_mod.build_weekly_digest_html(movers, score_date=dt.date(2026, 12, 30))
+    assert "BC Research Weekly Layoff" in digest_html
+    assert "2026-12-30" in digest_html
+    assert "Beta &amp; &lt;Co&gt;" in digest_html
+    assert "<script>" not in digest_html
+    assert "https://bcresearch.net/company/beta-inc" in digest_html
+    assert "epsilon-ai" not in digest_html
+
+
+def test_score_signals_dry_run_and_limit_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    score_mod = _import_pipeline_module("score_signals")
+    today = dt.date(2026, 12, 30)
+    fake_sb = _FakeSupabase(
+        {
+            "companies": [
+                {"id": 1, "slug": "alpha", "name": "Alpha", "is_active": True},
+                {"id": 2, "slug": "beta", "name": "Beta", "is_active": True},
+                {"id": 3, "slug": "gamma", "name": "Gamma", "is_active": True},
+            ],
+            "job_snapshots": [
+                {"company_id": 1, "snapshot_date": (today - dt.timedelta(days=30)).isoformat(), "total_open_roles": 100, "dept_breakdown": {"engineering": 50}},
+                {"company_id": 1, "snapshot_date": today.isoformat(), "total_open_roles": 60, "dept_breakdown": {"engineering": 20}},
+                {"company_id": 2, "snapshot_date": today.isoformat(), "total_open_roles": 25, "dept_breakdown": {"engineering": 10}},
+                {"company_id": 3, "snapshot_date": today.isoformat(), "total_open_roles": 30, "dept_breakdown": {"engineering": 15}},
+            ],
+            "sec_filings": [],
+            "warn_notices": [],
+            "subscribers": [
+                {"email": "digest@example.com", "tier": "FREE", "status": "active"},
+            ],
+            "watchlists": [],
+        }
+    )
+
+    emails_sent: list[str] = []
+    monkeypatch.setattr(score_mod, "get_supabase_client", lambda: fake_sb)
+    monkeypatch.setattr(score_mod, "send_resend_email", lambda **kw: emails_sent.append(kw["to"]) or True)
+
+    # --dry-run with --limit 2 and --send-weekly-digest must write 0 rows and send 0 emails
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["score_signals.py", "--date", today.isoformat(), "--limit", "2", "--dry-run", "--send-weekly-digest"],
+    )
+    rc = score_mod.main()
+    assert rc == 0
+    assert fake_sb.recorder.get("select_limits", {}).get("companies") == 2
+    assert fake_sb.recorder.get("upserts", []) == []
+    assert emails_sent == []
+
+    # Non-dry-run with --limit 1 upserts only company 1
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["score_signals.py", "--date", today.isoformat(), "--limit", "1"],
+    )
+    rc2 = score_mod.main()
+    assert rc2 == 0
+    upserts = fake_sb.recorder.get("upserts", [])
+    assert len(upserts) == 1
+    table_name, rows = upserts[0]
+    assert table_name == "signal_scores"
+    assert len(rows) == 1
+    assert rows[0]["company_id"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 6. ingest_sec_warn.py --skip-sec flag
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_sec_warn_skip_sec_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _import_pipeline_module("ingest_sec_warn")
+
+    sec_called = False
+    warn_called = False
+
+    def _fail_if_called(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal sec_called
+        sec_called = True
+        raise AssertionError("fetch_edgar_submissions must not be called when --skip-sec is set")
+
+    def _fake_warn(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        nonlocal warn_called
+        warn_called = True
+        return []
+
+    monkeypatch.setattr(mod, "fetch_edgar_submissions", _fail_if_called)
+    monkeypatch.setattr(mod, "fetch_ny_warn_notices", _fake_warn)
+
+    # --skip-sec --dry-run --limit 5 should skip EDGAR entirely and run WARN
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ingest_sec_warn.py", "--skip-sec", "--dry-run", "--limit", "5"],
+    )
+    assert mod.main() == 0
+    assert sec_called is False
+    assert warn_called is True
+
+    # --skip-sec --skip-warn short-circuits immediately
+    warn_called = False
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ingest_sec_warn.py", "--skip-sec", "--skip-warn"],
+    )
+    assert mod.main() == 0
+    assert sec_called is False
+    assert warn_called is False

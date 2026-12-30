@@ -2,6 +2,10 @@ import type { AtsProvider, DeptBreakdown } from "@/lib/types";
 
 const SLUG_REGEX = /^[a-zA-Z0-9._-]{1,100}$/;
 
+function isValidSlug(slug: string): boolean {
+  return SLUG_REGEX.test(slug) && !/^\.+$/.test(slug);
+}
+
 const ALLOWLISTED_HOSTS: Record<string, AtsProvider> = {
   "boards.greenhouse.io": "greenhouse",
   "boards-api.greenhouse.io": "greenhouse",
@@ -38,6 +42,25 @@ export interface LiveAtsBoardData {
   top_locations: Array<{ location: string; count: number }>;
 }
 
+const DEPT_PATTERNS: ReadonlyArray<readonly [keyof DeptBreakdown, RegExp]> = [
+  [
+    "engineering",
+    /\b(eng|engineer|engineering|software|swe|developer|devops|sre|infra|infrastructure|platform|security|infosec|cybersecurity|data|analytics|ml|ai|machine\s+learning|artificial\s+intelligence|qa|quality\s+assurance|test\s+automation|backend|back-end|frontend|front-end|fullstack|full-stack|mobile|ios|android|embedded|firmware|hardware|systems|architect|cloud|r&d|research\s+scientist|research\s+engineer|technology|it|information\s+technology|compute|robotics|silicon|asic)\b/i,
+  ],
+  [
+    "product",
+    /\b(product|product\s+management|product\s+manager|pm|design|ux|ui|user\s+experience|user\s+research|ux\s+research|creative|industrial\s+design)\b/i,
+  ],
+  [
+    "sales_gtm",
+    /\b(sales|gtm|go-to-market|go\s+to\s+market|revenue|revops|marketing|growth|business\s+development|bdr|sdr|account\s+executive|account\s+manager|customer\s+success|partnerships|alliances|channel|solutions\s+architect|solutions\s+engineer|sales\s+engineer|pre-sales|presales|commercial|field|brand|communications|pr|demand\s+gen|demand\s+generation|content|merchandising|enterprise\s+sales|client\s+services|adoption)\b/i,
+  ],
+  [
+    "ops",
+    /\b(ops|operations|finance|accounting|financial|legal|counsel|compliance|hr|human\s+resources|people|talent|recruiting|recruitment|workplace|facilities|admin|administrative|executive|strategy|corp\s+dev|corporate\s+development|procurement|supply\s+chain|logistics|support|customer\s+support|trust\s+&\s+safety|trust\s+and\s+safety|payroll|tax|audit|risk|g&a|general\s+and\s+administrative|fp&a|treasury|manufacturing|quality\s+control)\b/i,
+  ],
+];
+
 /**
  * Deterministic department classifier matching the Python pipeline's
  * normalize_department() contract. Zero PII — returns canonical aggregate bucket.
@@ -46,38 +69,15 @@ export function normalizeDepartment(
   rawDept?: string | null,
   title?: string | null
 ): keyof DeptBreakdown {
-  const combined = `${rawDept ?? ""} ${title ?? ""}`.toLowerCase();
-
-  if (
-    /\b(eng|engineer|engineering|software|backend|frontend|fullstack|full-stack|infra|infrastructure|platform|devops|sre|security|secops|data|ml|ai|machine learning|research scientist|mobile|ios|android|cloud|architect|qa|quality)\b/.test(
-      combined
-    )
-  ) {
-    return "engineering";
-  }
-
-  if (
-    /\b(sales|gtm|go-to-market|marketing|growth|revenue|account executive|ae|sdr|bdr|business development|partnerships|customer success|solutions|field|demand gen|brand|communications)\b/.test(
-      combined
-    )
-  ) {
-    return "sales_gtm";
-  }
-
-  if (
-    /\b(product|pm|design|ux|ui|creative|user research|product management)\b/.test(
-      combined
-    )
-  ) {
-    return "product";
-  }
-
-  if (
-    /\b(ops|operations|people|hr|human resources|talent|recruiting|recruiter|finance|accounting|legal|compliance|counsel|admin|workplace|it|support|facilities|procurement|strategy)\b/.test(
-      combined
-    )
-  ) {
-    return "ops";
+  for (const candidate of [rawDept, title]) {
+    if (!candidate || typeof candidate !== "string") continue;
+    const cleaned = candidate.trim();
+    if (!cleaned) continue;
+    for (const [deptKey, pattern] of DEPT_PATTERNS) {
+      if (pattern.test(cleaned)) {
+        return deptKey;
+      }
+    }
   }
 
   return "other";
@@ -130,7 +130,7 @@ function extractSlugFromUrl(url: URL, provider: AtsProvider): string | null {
     }
   }
 
-  if (!candidate || !SLUG_REGEX.test(candidate)) {
+  if (!candidate || !isValidSlug(candidate)) {
     return null;
   }
   return candidate;
@@ -180,7 +180,7 @@ export function parseAtsInput(input: string): ParsedAtsInput | null {
     return null;
   }
 
-  if (!SLUG_REGEX.test(trimmed)) {
+  if (!isValidSlug(trimmed)) {
     return null;
   }
 
@@ -387,7 +387,7 @@ export async function fetchLiveAtsBoard({
   provider?: AtsProvider;
   slug: string;
 }): Promise<LiveAtsBoardData | null> {
-  if (!SLUG_REGEX.test(slug)) {
+  if (!isValidSlug(slug)) {
     return null;
   }
 

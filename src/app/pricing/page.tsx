@@ -1,55 +1,30 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { PricingCards } from "@/components/PricingCards";
 
 export const metadata: Metadata = {
-  title: "Pricing — Pro Watchlist Alerts & Team API",
+  title: "Pricing & Waitlist",
   description:
-    "Subscribe to real-time corporate hiring-freeze, SEC 8-K restructuring, and State WARN Act alerts. Cancel anytime.",
+    "BC Research Signal is currently free while we collect our initial 30-day baseline across public ATS job boards, SEC EDGAR 8-K filings, and New York WARN notices. Join the Pro waitlist.",
 };
 
-export default async function PricingPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ checkout?: string; tier?: string }>;
-}) {
-  const sp = await searchParams;
-
+export default function PricingPage() {
   return (
-    <main className="max-w-6xl mx-auto px-6 py-14 space-y-12">
+    <main className="max-w-5xl mx-auto px-6 py-14 space-y-12">
       <header className="space-y-4 max-w-2xl">
         <div className="text-[11px] font-mono uppercase tracking-widest text-amber-300">
-          Simple B2B Intelligence Pricing
+          Early Access &amp; Waitlist
         </div>
         <h1 className="text-3xl sm:text-5xl font-bold text-white tracking-tight">
-          Pay for the Signal, Never Raw Scraping.
+          Free While We Build Our 30-Day Baseline.
         </h1>
         <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
-          Start free on the live radar. Upgrade to Pro or Team for automated
-          watchlist alerts, full department breakdowns, and derived-signal API
-          access. Cancel anytime in Stripe.
+          Paid subscriptions are paused until every tracked company has at least
+          30 days of daily ATS snapshots and full email delivery is live. Use
+          the public radar for free today or join the waitlist for Pro Alerts.
         </p>
       </header>
 
-      <PricingCards checkoutStatus={sp.checkout} checkoutTier={sp.tier} />
-
-      <section className="rounded-2xl p-8 bg-[#15171e] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="space-y-1.5">
-          <h2 className="text-lg font-bold text-white">
-            Need a one-off Deep Diligence Dossier?
-          </h2>
-          <p className="text-xs sm:text-sm text-zinc-400">
-            Commission a single-company dossier ($750) or full sector &amp;
-            competitor intelligence brief ($2,500) delivered in 72 hours.
-          </p>
-        </div>
-        <Link
-          href="/briefs"
-          className="px-5 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 font-mono text-xs font-bold uppercase tracking-wider text-amber-300 shrink-0 transition-colors"
-        >
-          Request Custom Brief →
-        </Link>
-      </section>
+      <PricingCards />
     </main>
   );
 }

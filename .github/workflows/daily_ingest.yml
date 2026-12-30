@@ -18,9 +18,23 @@ jobs:
   ingest-and-score:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify required secrets are configured
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::Missing required GitHub Actions secrets: SUPABASE_URL and/or SUPABASE_SERVICE_ROLE_KEY."
+            exit 1
+          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -29,35 +43,45 @@ jobs:
           cache: "pip"
 
       - name: Install pipeline dependencies
-        run: pip install -r pipeline/requirements.txt
+        run: |
+          set -euo pipefail
+          pip install -r pipeline/requirements.txt
 
       - name: Ingest public ATS job boards (Greenhouse, Lever, Ashby)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          set -euo pipefail
           if [ -n "${{ github.event.inputs.limit }}" ]; then
             python pipeline/ingest_ats.py --limit "${{ github.event.inputs.limit }}"
           else
             python pipeline/ingest_ats.py
           fi
 
-      - name: Ingest SEC EDGAR 8-K filings & State WARN notices
+      - name: Ingest SEC EDGAR 8-K filings & NY WARN notices
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: |
+          set -euo pipefail
           if [ -n "${{ github.event.inputs.limit }}" ]; then
             python pipeline/ingest_sec_warn.py --limit "${{ github.event.inputs.limit }}"
           else
             python pipeline/ingest_sec_warn.py
           fi
 
-      - name: Compute daily BC Signal Scores & dispatch Pro alerts
+      - name: Compute daily BC Signal Scores
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
-        run: python pipeline/score_signals.py --send-alerts
+        run: |
+          set -euo pipefail
+          python pipeline/score_signals.py
+
+      - name: Report loud failure annotation
+        if: failure()
+        run: |
+          echo "::error title=BC Research Daily Ingestion Failed::One or more daily data collection steps failed. Inspect the workflow logs immediately."
+          exit 1

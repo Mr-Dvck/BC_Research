@@ -3,23 +3,92 @@ import Stripe from "stripe";
 import { getServiceSupabase } from "@/lib/supabase";
 import type { SubscriberTier } from "@/lib/types";
 
-function resolveTierFromMetadata(meta?: Stripe.Metadata | null): SubscriberTier {
-  const raw = (meta?.tier || "").toUpperCase();
+function resolveTierFromMetadata(
+  meta?: Stripe.Metadata | null
+): SubscriberTier | null {
+  const raw = (meta?.tier || meta?.plan || "").trim().toUpperCase();
   if (raw === "TEAM") return "TEAM";
   if (raw === "PRO") return "PRO";
-  return "PRO";
+  return null;
 }
 
-function mapSubscriptionStatus(
-  stripeStatus: Stripe.Subscription.Status
-): "active" | "past_due" | "canceled" {
-  if (stripeStatus === "active" || stripeStatus === "trialing") {
-    return "active";
+function resolveTierFromPrice(
+  price?: Stripe.Price | null
+): SubscriberTier | null {
+  if (!price) return null;
+
+  const teamIds = [
+    process.env.STRIPE_PRICE_ID_TEAM?.trim(),
+    process.env.STRIPE_TEAM_PRICE_ID?.trim(),
+  ].filter(Boolean);
+  const proIds = [
+    process.env.STRIPE_PRICE_ID_PRO?.trim(),
+    process.env.STRIPE_PRO_PRICE_ID?.trim(),
+  ].filter(Boolean);
+
+  if (teamIds.includes(price.id)) return "TEAM";
+  if (proIds.includes(price.id)) return "PRO";
+
+  const lookupKey = (price.lookup_key || "").trim().toLowerCase();
+  if (lookupKey === "bc_intel_team_monthly") return "TEAM";
+  if (lookupKey === "bc_intel_pro_monthly") return "PRO";
+
+  return resolveTierFromMetadata(price.metadata);
+}
+
+function resolveTierFromSubscription(
+  sub?: Stripe.Subscription | null,
+  fallbackMeta?: Stripe.Metadata | null
+): SubscriberTier {
+  if (sub?.items?.data) {
+    for (const item of sub.items.data) {
+      const fromPrice = resolveTierFromPrice(item.price);
+      if (fromPrice) return fromPrice;
+    }
   }
-  if (stripeStatus === "past_due" || stripeStatus === "unpaid") {
-    return "past_due";
+
+  return (
+    resolveTierFromMetadata(sub?.metadata) ??
+    resolveTierFromMetadata(fallbackMeta) ??
+    "PRO"
+  );
+}
+
+function mapSubscriptionState(sub: Stripe.Subscription): {
+  status: "active" | "past_due" | "canceled";
+  tier: SubscriberTier;
+} {
+  if (sub.status === "active" || sub.status === "trialing") {
+    return {
+      status: "active",
+      tier: resolveTierFromSubscription(sub),
+    };
   }
-  return "canceled";
+  if (sub.status === "past_due") {
+    return {
+      status: "past_due",
+      tier: resolveTierFromSubscription(sub),
+    };
+  }
+  return {
+    status: "canceled",
+    tier: "FREE",
+  };
+}
+
+async function fetchCustomerEmail(
+  stripe: Stripe,
+  customerId: string
+): Promise<string | null> {
+  try {
+    const customer = await stripe.customers.retrieve(customerId);
+    if (!customer.deleted && customer.email) {
+      return customer.email.trim().toLowerCase();
+    }
+  } catch {
+    // Ignore retrieve errors (e.g., synthetic test IDs)
+  }
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -59,16 +128,6 @@ export async function POST(req: Request) {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
-      const email = (
-        session.customer_details?.email ||
-        session.customer_email ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-      if (!email) break;
-
-      const tier = resolveTierFromMetadata(session.metadata);
       const customerId =
         typeof session.customer === "string"
           ? session.customer
@@ -78,16 +137,106 @@ export async function POST(req: Request) {
           ? session.subscription
           : session.subscription?.id ?? null;
 
-      await sb.from("subscribers").upsert(
-        {
-          email,
-          tier,
-          stripe_customer_id: customerId,
-          stripe_subscription_id: subscriptionId,
-          status: "active",
-        },
-        { onConflict: "email" }
-      );
+      if (session.mode !== "subscription" && !subscriptionId) {
+        break;
+      }
+
+      let email = (
+        session.customer_details?.email ||
+        session.customer_email ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+      if (!email && customerId) {
+        email = (await fetchCustomerEmail(stripe, customerId)) ?? "";
+      }
+      if (!email) break;
+
+      let subscriptionObj: Stripe.Subscription | null = null;
+      if (subscriptionId) {
+        try {
+          subscriptionObj = await stripe.subscriptions.retrieve(subscriptionId, {
+            expand: ["items.data.price"],
+          });
+        } catch {
+          subscriptionObj = null;
+        }
+      }
+
+      const resolvedState = subscriptionObj
+        ? mapSubscriptionState(subscriptionObj)
+        : {
+            status: "active" as const,
+            tier: resolveTierFromSubscription(null, session.metadata),
+          };
+
+      const { data: subscriberRow, error: upsertSubErr } = await sb
+        .from("subscribers")
+        .upsert(
+          {
+            email,
+            tier: resolvedState.tier,
+            stripe_customer_id: customerId,
+            stripe_subscription_id: subscriptionId,
+            status: resolvedState.status,
+          },
+          { onConflict: "email" }
+        )
+        .select("id")
+        .single();
+
+      if (upsertSubErr) {
+        return NextResponse.json(
+          { ok: false, error: "Failed to persist subscriber state." },
+          { status: 500 }
+        );
+      }
+
+      const companySlug = (
+        session.metadata?.company_slug ||
+        subscriptionObj?.metadata?.company_slug ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+      if (
+        companySlug &&
+        subscriberRow?.id &&
+        resolvedState.status !== "canceled"
+      ) {
+        const { data: company, error: companyErr } = await sb
+          .from("companies")
+          .select("id")
+          .eq("slug", companySlug)
+          .eq("is_active", true)
+          .maybeSingle();
+
+        if (companyErr) {
+          return NextResponse.json(
+            { ok: false, error: "Failed to resolve watchlist company." },
+            { status: 500 }
+          );
+        }
+
+        if (company?.id) {
+          const { error: watchErr } = await sb.from("watchlists").upsert(
+            {
+              subscriber_id: subscriberRow.id as number,
+              company_id: company.id as number,
+            },
+            { onConflict: "subscriber_id,company_id" }
+          );
+          if (watchErr) {
+            return NextResponse.json(
+              { ok: false, error: "Failed to persist watchlist entry." },
+              { status: 500 }
+            );
+          }
+        }
+      }
       break;
     }
 
@@ -95,20 +244,64 @@ export async function POST(req: Request) {
       const sub = event.data.object as Stripe.Subscription;
       const customerId =
         typeof sub.customer === "string" ? sub.customer : sub.customer.id;
-      const mappedStatus = mapSubscriptionStatus(sub.status);
-      const tier: SubscriberTier =
-        mappedStatus === "canceled"
-          ? "FREE"
-          : resolveTierFromMetadata(sub.metadata);
+      const { status: mappedStatus, tier } = mapSubscriptionState(sub);
 
-      await sb
+      const updatePayload = {
+        tier,
+        stripe_subscription_id: sub.id,
+        stripe_customer_id: customerId,
+        status: mappedStatus,
+      };
+
+      const { data: bySub, error: bySubErr } = await sb
         .from("subscribers")
-        .update({
-          tier,
-          stripe_subscription_id: sub.id,
-          status: mappedStatus,
-        })
-        .eq("stripe_customer_id", customerId);
+        .update(updatePayload)
+        .eq("stripe_subscription_id", sub.id)
+        .select("id");
+
+      if (bySubErr) {
+        return NextResponse.json(
+          { ok: false, error: "Failed to update subscriber by subscription." },
+          { status: 500 }
+        );
+      }
+
+      let matchedRows = bySub?.length ?? 0;
+
+      if (matchedRows === 0 && customerId) {
+        const { data: byCust, error: byCustErr } = await sb
+          .from("subscribers")
+          .update(updatePayload)
+          .eq("stripe_customer_id", customerId)
+          .select("id");
+
+        if (byCustErr) {
+          return NextResponse.json(
+            { ok: false, error: "Failed to update subscriber by customer." },
+            { status: 500 }
+          );
+        }
+        matchedRows = byCust?.length ?? 0;
+      }
+
+      if (matchedRows === 0 && customerId) {
+        const email = await fetchCustomerEmail(stripe, customerId);
+        if (email) {
+          const { error: upsertErr } = await sb.from("subscribers").upsert(
+            {
+              email,
+              ...updatePayload,
+            },
+            { onConflict: "email" }
+          );
+          if (upsertErr) {
+            return NextResponse.json(
+              { ok: false, error: "Failed to upsert subscriber state." },
+              { status: 500 }
+            );
+          }
+        }
+      }
       break;
     }
 
@@ -117,13 +310,62 @@ export async function POST(req: Request) {
       const customerId =
         typeof sub.customer === "string" ? sub.customer : sub.customer.id;
 
-      await sb
+      const cancelPayload = {
+        tier: "FREE" as SubscriberTier,
+        status: "canceled",
+        stripe_subscription_id: sub.id,
+        stripe_customer_id: customerId,
+      };
+
+      const { data: bySub, error: bySubErr } = await sb
         .from("subscribers")
-        .update({
-          tier: "FREE",
-          status: "canceled",
-        })
-        .eq("stripe_customer_id", customerId);
+        .update(cancelPayload)
+        .eq("stripe_subscription_id", sub.id)
+        .select("id");
+
+      if (bySubErr) {
+        return NextResponse.json(
+          { ok: false, error: "Failed to cancel subscriber by subscription." },
+          { status: 500 }
+        );
+      }
+
+      let matchedRows = bySub?.length ?? 0;
+
+      if (matchedRows === 0 && customerId) {
+        const { data: byCust, error: byCustErr } = await sb
+          .from("subscribers")
+          .update(cancelPayload)
+          .eq("stripe_customer_id", customerId)
+          .select("id");
+
+        if (byCustErr) {
+          return NextResponse.json(
+            { ok: false, error: "Failed to cancel subscriber by customer." },
+            { status: 500 }
+          );
+        }
+        matchedRows = byCust?.length ?? 0;
+      }
+
+      if (matchedRows === 0 && customerId) {
+        const email = await fetchCustomerEmail(stripe, customerId);
+        if (email) {
+          const { error: upsertErr } = await sb.from("subscribers").upsert(
+            {
+              email,
+              ...cancelPayload,
+            },
+            { onConflict: "email" }
+          );
+          if (upsertErr) {
+            return NextResponse.json(
+              { ok: false, error: "Failed to upsert canceled subscriber." },
+              { status: 500 }
+            );
+          }
+        }
+      }
       break;
     }
 

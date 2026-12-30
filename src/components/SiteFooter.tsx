@@ -9,9 +9,10 @@ export function SiteFooter() {
             BC Research Signal
           </div>
           <p className="text-zinc-400 leading-relaxed">
-            Independent cross-source corporate intelligence joining public ATS
-            job boards, SEC EDGAR 8-K filings, and State WARN Act notices. Zero
-            login walls, zero personal data, derived signals only.
+            Independent cross-source corporate tracking joining public ATS job
+            boards (Greenhouse, Lever, Ashby), SEC EDGAR 8-K filings, and New
+            York WARN Act notices (NY only). Zero login walls, zero personal
+            data.
           </p>
         </div>
 
@@ -22,7 +23,7 @@ export function SiteFooter() {
           <ul className="space-y-1.5 text-zinc-400">
             <li>
               <Link href="/" className="hover:text-amber-300 transition-colors">
-                Live Hiring-Freeze Radar
+                Hiring-Freeze Radar
               </Link>
             </li>
             <li>
@@ -38,15 +39,7 @@ export function SiteFooter() {
                 href="/pricing"
                 className="hover:text-amber-300 transition-colors"
               >
-                Pro Alerts &amp; Team API
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/briefs"
-                className="hover:text-amber-300 transition-colors"
-              >
-                Custom Diligence Briefs
+                Pricing &amp; Pro Waitlist
               </Link>
             </li>
           </ul>

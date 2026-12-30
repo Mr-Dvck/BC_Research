@@ -68,14 +68,14 @@ export default async function ReportDetailPage({
       <section className="rounded-2xl p-7 bg-[#15171e] border border-amber-400/25 space-y-4">
         <div className="space-y-1">
           <h2 className="text-lg font-bold text-white">
-            Track these signals automatically every Monday
+            Join the waitlist for digests &amp; alerts
           </h2>
           <p className="text-xs text-zinc-400">
-            Free weekly summary of the sharpest ATS hiring contractions and SEC
-            8-K triggers.
+            We&apos;ll notify you once our 30-day baseline completes and email
+            digests launch.
           </p>
         </div>
-        <WeeklyDigestForm />
+        <WeeklyDigestForm buttonLabel="Join the waitlist" />
       </section>
     </main>
   );

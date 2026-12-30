@@ -22,11 +22,17 @@ const STATUS_STYLES: Record<
   },
 };
 
-export function SignalBadge({ status }: { status: SignalStatus | null }) {
-  if (!status) {
+export function SignalBadge({
+  status,
+  hasBaseline30d = false,
+}: {
+  status: SignalStatus | null;
+  hasBaseline30d?: boolean;
+}) {
+  if (!hasBaseline30d || !status) {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wider bg-white/5 text-zinc-400 border-white/15">
-        TRACKED
+        Collecting data
       </span>
     );
   }
@@ -40,9 +46,17 @@ export function SignalBadge({ status }: { status: SignalStatus | null }) {
   );
 }
 
-export function RiskScorePill({ score }: { score: number | null }) {
-  if (score === null || score === undefined) {
-    return <span className="font-mono text-xs text-zinc-500">—</span>;
+export function RiskScorePill({
+  score,
+  hasBaseline30d = false,
+}: {
+  score: number | null;
+  hasBaseline30d?: boolean;
+}) {
+  if (!hasBaseline30d || score === null || score === undefined) {
+    return (
+      <span className="font-mono text-xs text-zinc-400">Collecting data</span>
+    );
   }
   const color =
     score >= 60

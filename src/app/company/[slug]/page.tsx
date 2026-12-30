@@ -28,8 +28,8 @@ export async function generateMetadata({
   }
   const year = new Date().getFullYear();
   return {
-    title: `${company.name} Layoff Risk & Hiring Trend (${year})`,
-    description: `Live ${company.name} hiring velocity, open roles by department (${company.ats_provider}), SEC EDGAR 8-K restructuring filings, and WARN Act layoff signals.`,
+    title: `${company.name} Hiring Velocity & SEC 8-K Tracker (${year})`,
+    description: `Daily ${company.name} open roles by department (${company.ats_provider}), SEC EDGAR 8-K restructuring filings, and New York WARN Act notices (NY only).`,
   };
 }
 
@@ -46,6 +46,12 @@ export default async function CompanyProfilePage({
     notFound();
   }
 
+  const hasBaseline30d =
+    company.delta_30d_pct !== null &&
+    company.signals_json?.prev_30d_roles !== null &&
+    company.signals_json?.prev_30d_roles !== undefined &&
+    snapshots.length >= 30;
+
   const depts = company.dept_breakdown ?? {
     engineering: 0,
     sales_gtm: 0,
@@ -53,9 +59,13 @@ export default async function CompanyProfilePage({
     ops: 0,
     other: 0,
   };
-  const bullets = company.signals_json?.bullets ?? [
-    `Tracked daily via public ${company.ats_provider} job board feed (${company.ats_slug}).`,
-  ];
+  const bullets = hasBaseline30d
+    ? (company.signals_json?.bullets ?? [])
+    : [
+        `Collecting 30-day baseline (${snapshots.length}/30 daily ATS snapshots captured so far).`,
+        `Tracked daily via public ${company.ats_provider} job board feed (${company.ats_slug}).`,
+        "BC Signal Score and status classification activate automatically once 30 days of data are recorded.",
+      ];
 
   return (
     <main className="max-w-6xl mx-auto px-6 py-12 space-y-12">
@@ -64,7 +74,7 @@ export default async function CompanyProfilePage({
         className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-zinc-400 hover:text-amber-300 transition-colors"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
-        Back to Live Radar
+        Back to Radar
       </Link>
 
       {/* HEADER CARD */}
@@ -79,7 +89,10 @@ export default async function CompanyProfilePage({
                 {company.ticker}
               </span>
             )}
-            <SignalBadge status={company.status} />
+            <SignalBadge
+              status={company.status}
+              hasBaseline30d={hasBaseline30d}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-zinc-400">
             <span>{company.sector}</span>
@@ -105,7 +118,10 @@ export default async function CompanyProfilePage({
               BC Signal Score
             </div>
             <div className="text-2xl mt-0.5">
-              <RiskScorePill score={company.risk_score} />
+              <RiskScorePill
+                score={company.risk_score}
+                hasBaseline30d={hasBaseline30d}
+              />
             </div>
           </div>
           <div>
@@ -120,11 +136,10 @@ export default async function CompanyProfilePage({
             <div className="text-[10px] font-mono uppercase text-zinc-400">
               30d Delta
             </div>
-            <div className="text-2xl font-mono font-bold text-zinc-200 mt-0.5">
-              {company.delta_30d_pct !== null &&
-              company.delta_30d_pct !== undefined
+            <div className="text-sm font-mono font-bold text-zinc-300 mt-2">
+              {hasBaseline30d && company.delta_30d_pct !== null
                 ? `${company.delta_30d_pct > 0 ? "+" : ""}${company.delta_30d_pct.toFixed(1)}%`
-                : "—"}
+                : "Collecting data"}
             </div>
           </div>
           <Link
@@ -132,7 +147,7 @@ export default async function CompanyProfilePage({
             className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-mono text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 transition-colors"
           >
             <Bell className="w-3.5 h-3.5" />
-            Track {company.name}
+            Join Waitlist
           </Link>
         </div>
       </section>
@@ -143,7 +158,7 @@ export default async function CompanyProfilePage({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-white">
-                90-Day Open Roles &amp; Department Velocity
+                Open Roles &amp; Department Snapshots
               </h2>
               <p className="text-xs text-zinc-400">
                 Daily aggregate counts from public {company.ats_provider} job
@@ -196,7 +211,7 @@ export default async function CompanyProfilePage({
             ))}
           </ul>
 
-          {company.signals_json?.components && (
+          {hasBaseline30d && company.signals_json?.components && (
             <div className="pt-3 border-t border-white/10 space-y-2 text-xs font-mono">
               <div className="flex justify-between text-zinc-400">
                 <span>Job Velocity (max 45)</span>
@@ -217,7 +232,7 @@ export default async function CompanyProfilePage({
                 </span>
               </div>
               <div className="flex justify-between text-zinc-400">
-                <span>WARN Act Trigger (max 15)</span>
+                <span>NY WARN Trigger (max 15)</span>
                 <span className="text-white">
                   {company.signals_json.components.warn_act}
                 </span>
@@ -227,7 +242,7 @@ export default async function CompanyProfilePage({
         </div>
       </section>
 
-      {/* SEC EDGAR & WARN TIMELINE */}
+      {/* SEC EDGAR & NY WARN TIMELINE */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="rounded-2xl p-6 bg-[#15171e] border border-white/10 space-y-4">
           <div className="flex items-center gap-2">
@@ -271,13 +286,14 @@ export default async function CompanyProfilePage({
           <div className="flex items-center gap-2">
             <FileWarning className="w-4 h-4 text-rose-400" />
             <h2 className="text-base font-bold text-white">
-              State WARN Act Layoff Notices
+              WARN Layoff Notices (New York Only)
             </h2>
           </div>
 
           {warnNotices.length === 0 ? (
             <p className="text-xs font-mono text-zinc-500">
-              No matched State WARN Act notices recorded in the last 90 days.
+              No matched New York WARN Act notices recorded in the last 90 days
+              (WARN coverage currently includes New York only).
             </p>
           ) : (
             <div className="space-y-3">
@@ -306,20 +322,19 @@ export default async function CompanyProfilePage({
         </div>
       </section>
 
-      {/* ALERT / BRIEF CONVERSION FOOTER */}
+      {/* WAITLIST FOOTER */}
       <section className="rounded-2xl p-8 bg-[#15171e] border border-amber-400/25 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <div className="lg:col-span-7 space-y-2">
           <h2 className="text-xl font-bold text-white">
-            Want instant alerts if {company.name} freezes hiring?
+            Want alerts when {company.name} hiring changes?
           </h2>
           <p className="text-xs sm:text-sm text-zinc-400">
-            Join the free Monday digest or upgrade to Pro ($49/mo) for instant
-            watchlist emails whenever {company.name} drops &gt;15% of open reqs
-            or files an 8-K Item 2.05.
+            Join the waitlist to be notified when our 30-day baseline completes
+            and Pro watchlist alerts open.
           </p>
         </div>
         <div className="lg:col-span-5">
-          <WeeklyDigestForm compact />
+          <WeeklyDigestForm compact buttonLabel="Join the waitlist" />
         </div>
       </section>
     </main>
