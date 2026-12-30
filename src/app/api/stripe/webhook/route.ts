@@ -3,6 +3,53 @@ import Stripe from "stripe";
 import { getServiceSupabase } from "@/lib/supabase";
 import type { SubscriberTier } from "@/lib/types";
 
+function getAllowlistedPriceIds(): Set<string> {
+  return new Set(
+    [
+      process.env.STRIPE_PRO_PRICE_ID?.trim(),
+      process.env.STRIPE_PRICE_ID_PRO?.trim(),
+      process.env.STRIPE_TEAM_PRICE_ID?.trim(),
+      process.env.STRIPE_PRICE_ID_TEAM?.trim(),
+    ].filter((id): id is string => Boolean(id))
+  );
+}
+
+function hasBcResearchMetadata(meta?: Stripe.Metadata | null): boolean {
+  if (!meta) return false;
+  const source = (meta.source || "").trim().toLowerCase();
+  const app = (meta.app || "").trim().toLowerCase();
+  return source === "bcresearch.net" || app === "bc-research-intel";
+}
+
+function hasBcResearchPrice(items?: Stripe.SubscriptionItem[] | null): boolean {
+  if (!items || items.length === 0) return false;
+  const allowlistedIds = getAllowlistedPriceIds();
+  for (const item of items) {
+    const price = item.price;
+    if (!price) continue;
+    if (allowlistedIds.has(price.id)) return true;
+    const lookupKey = (price.lookup_key || "").trim().toLowerCase();
+    if (lookupKey.startsWith("bc_intel_")) return true;
+  }
+  return false;
+}
+
+function isBcResearchCheckoutSession(
+  session: Stripe.Checkout.Session,
+  subscriptionObj: Stripe.Subscription | null
+): boolean {
+  if (hasBcResearchMetadata(session.metadata)) return true;
+  if (hasBcResearchMetadata(subscriptionObj?.metadata)) return true;
+  if (hasBcResearchPrice(subscriptionObj?.items?.data)) return true;
+  return false;
+}
+
+function isBcResearchSubscription(sub: Stripe.Subscription): boolean {
+  if (hasBcResearchMetadata(sub.metadata)) return true;
+  if (hasBcResearchPrice(sub.items?.data)) return true;
+  return false;
+}
+
 function resolveTierFromMetadata(
   meta?: Stripe.Metadata | null
 ): SubscriberTier | null {
@@ -165,6 +212,14 @@ export async function POST(req: Request) {
         }
       }
 
+      if (!isBcResearchCheckoutSession(session, subscriptionObj)) {
+        return NextResponse.json({
+          ok: true,
+          ignored: true,
+          reason: "non_bc_research_event",
+        });
+      }
+
       const resolvedState = subscriptionObj
         ? mapSubscriptionState(subscriptionObj)
         : {
@@ -244,6 +299,29 @@ export async function POST(req: Request) {
       const sub = event.data.object as Stripe.Subscription;
       const customerId =
         typeof sub.customer === "string" ? sub.customer : sub.customer.id;
+
+      if (!isBcResearchSubscription(sub)) {
+        const { data: existing, error: existingErr } = await sb
+          .from("subscribers")
+          .select("id")
+          .eq("stripe_subscription_id", sub.id)
+          .maybeSingle();
+
+        if (existingErr) {
+          return NextResponse.json(
+            { ok: false, error: "Failed to check existing subscriber." },
+            { status: 500 }
+          );
+        }
+        if (!existing) {
+          return NextResponse.json({
+            ok: true,
+            ignored: true,
+            reason: "non_bc_research_event",
+          });
+        }
+      }
+
       const { status: mappedStatus, tier } = mapSubscriptionState(sub);
 
       const updatePayload = {
@@ -309,6 +387,28 @@ export async function POST(req: Request) {
       const sub = event.data.object as Stripe.Subscription;
       const customerId =
         typeof sub.customer === "string" ? sub.customer : sub.customer.id;
+
+      if (!isBcResearchSubscription(sub)) {
+        const { data: existing, error: existingErr } = await sb
+          .from("subscribers")
+          .select("id")
+          .eq("stripe_subscription_id", sub.id)
+          .maybeSingle();
+
+        if (existingErr) {
+          return NextResponse.json(
+            { ok: false, error: "Failed to check existing subscriber." },
+            { status: 500 }
+          );
+        }
+        if (!existing) {
+          return NextResponse.json({
+            ok: true,
+            ignored: true,
+            reason: "non_bc_research_event",
+          });
+        }
+      }
 
       const cancelPayload = {
         tier: "FREE" as SubscriberTier,

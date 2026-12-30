@@ -7,7 +7,7 @@ import { WeeklyDigestForm } from "@/components/WeeklyDigestForm";
 export const metadata: Metadata = {
   title: "Data Breakdowns & Field Reports",
   description:
-    "Methodology notes and cross-source corporate tracking reports joining public ATS job boards, SEC EDGAR 8-K filings, and New York WARN Act notices (NY only).",
+    "Methodology notes and cross-source corporate tracking reports joining public ATS job boards, SEC EDGAR 8-K filings, and California & Texas WARN Act notices.",
 };
 
 export default function ReportsIndexPage() {
@@ -24,8 +24,8 @@ export default function ReportsIndexPage() {
         </h1>
         <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
           Public methodology notes and findings from our daily tracking of 400+
-          tech and public companies across ATS boards, SEC EDGAR, and New York
-          WARN filings (NY only).
+          tech and public companies across ATS boards, SEC EDGAR, and California
+          &amp; Texas WARN filings.
         </p>
       </header>
 

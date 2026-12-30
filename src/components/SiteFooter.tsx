@@ -10,9 +10,9 @@ export function SiteFooter() {
           </div>
           <p className="text-zinc-400 leading-relaxed">
             Independent cross-source corporate tracking joining public ATS job
-            boards (Greenhouse, Lever, Ashby), SEC EDGAR 8-K filings, and New
-            York WARN Act notices (NY only). Zero login walls, zero personal
-            data.
+            boards (Greenhouse, Lever, Ashby), SEC EDGAR 8-K filings, and
+            California &amp; Texas WARN Act notices. Zero login walls, zero
+            personal data.
           </p>
         </div>
 
@@ -40,6 +40,14 @@ export function SiteFooter() {
                 className="hover:text-amber-300 transition-colors"
               >
                 Pricing &amp; Pro Waitlist
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/manage"
+                className="hover:text-amber-300 transition-colors"
+              >
+                Manage Subscription
               </Link>
             </li>
           </ul>

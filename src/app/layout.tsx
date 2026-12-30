@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     template: "%s | BC Research",
   },
   description:
-    "Daily cross-source corporate tracking joining public ATS job boards (Greenhouse, Lever, Ashby), SEC EDGAR Form 8-K filings, and New York WARN Act layoff notices (NY only).",
+    "Daily cross-source corporate tracking joining public ATS job boards (Greenhouse, Lever, Ashby), SEC EDGAR Form 8-K filings, and California & Texas WARN Act layoff notices.",
 };
 
 export default function RootLayout({

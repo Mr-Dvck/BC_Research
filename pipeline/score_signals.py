@@ -363,8 +363,8 @@ def build_weekly_digest_html(
         f"{items_block}"
         "<hr style='border:none;border-top:1px solid #262936;margin:24px 0;' />"
         "<p style='font-size:12px;color:#9ca3af;margin:0;'>"
-        "Powered by public ATS job feeds, SEC EDGAR Form 8-K filings, and State WARN Act notices. "
-        "<a href='https://bcresearch.net/pricing' style='color:#fbbf24;'>Upgrade to Pro Watchlist Alerts</a> "
+        "Powered by public ATS job feeds, SEC EDGAR Form 8-K filings, and California & Texas WARN Act notices. "
+        "<a href='https://bcresearch.net/pricing' style='color:#fbbf24;'>Join the Pro Alerts Waitlist</a> "
         "| <a href='https://bcresearch.net' style='color:#fbbf24;'>bcresearch.net</a></p>"
         "</div>"
     )

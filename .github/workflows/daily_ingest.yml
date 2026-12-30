@@ -59,7 +59,7 @@ jobs:
             python pipeline/ingest_ats.py
           fi
 
-      - name: Ingest SEC EDGAR 8-K filings & NY WARN notices
+      - name: Ingest SEC EDGAR 8-K filings & CA/TX WARN notices
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

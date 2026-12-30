@@ -1,17 +1,19 @@
-"""Daily SEC EDGAR 8-K (Items 2.05 / 5.02 / 1.02) & State WARN Act ingestion."""
+"""Daily SEC EDGAR 8-K (Items 2.05 / 5.02 / 1.02) & State WARN Act (CA & TX) ingestion."""
 
 from __future__ import annotations
 
 import argparse
-import csv
 import datetime as dt
 import hashlib
+import html
 import io
 import logging
+import re
 import time
 from difflib import SequenceMatcher
 from typing import Any
 
+import openpyxl
 import requests
 
 from common import (
@@ -26,22 +28,20 @@ logger = logging.getLogger("bc_intel.sec_warn")
 
 TARGET_8K_ITEMS = {"2.05", "5.02", "1.02"}
 SEC_RATE_DELAY_S = 0.16  # Well below SEC's 10 req/sec ceiling
-REQUEST_TIMEOUT_S = 15
+REQUEST_TIMEOUT_S = 20
 
-# Public state WARN CSV/open-data endpoints (best-effort; graceful on format drift)
-NY_WARN_CSV_URL = "https://data.ny.gov/api/views/8vkr-v8vh/rows.csv?accessType=DOWNLOAD"
+# Official live public state WARN Act Excel downloads
+CA_WARN_XLSX_URL = "https://edd.ca.gov/siteassets/files/jobs_and_training/warn/warn_report1.xlsx"
+TX_WARN_XLSX_URL = "https://www.twc.texas.gov/sites/default/files/oei/docs/warn-act-listings-2026-twc.xlsx"
+
+_DBA_SPLIT_RE = re.compile(r"\b(?:d/b/a|dba)\b", re.IGNORECASE)
+_EXCEL_EPOCH = dt.date(1899, 12, 30)
 
 
-def match_company(
+def _match_single_name(
     raw_name: str,
     companies: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """Match an external entity name against tracked companies.
-
-    1. Exact match on normalized company name (strips Inc/LLC/Corp/Ltd/PLC).
-    2. High-threshold fuzzy match (>= 0.90 SequenceMatcher) requiring shared first token
-       to avoid false positives (e.g., 'Notstripe LLC' vs 'Stripe').
-    """
     norm_target = normalize_company_name(raw_name)
     if not norm_target:
         return None
@@ -70,6 +70,38 @@ def match_company(
             best_match = comp
 
     return best_match
+
+
+def match_company(
+    raw_name: str,
+    companies: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Match an external entity name against tracked companies.
+
+    1. Exact match on normalized company name (strips Inc/LLC/Corp/Ltd/PLC).
+    2. High-threshold fuzzy match (>= 0.90 SequenceMatcher) requiring shared first token
+       to avoid false positives (e.g., 'Notstripe LLC' vs 'Stripe').
+    3. If the name includes a DBA clause (e.g. 'Realtime Board, Inc dba Miro'), also
+       checks the DBA trade name.
+    """
+    cleaned = html.unescape(str(raw_name or "")).strip()
+    if not cleaned:
+        return None
+
+    matched = _match_single_name(cleaned, companies)
+    if matched is not None:
+        return matched
+
+    parts = _DBA_SPLIT_RE.split(cleaned)
+    if len(parts) > 1:
+        for candidate in reversed(parts):
+            sub = candidate.strip(" ,;:-")
+            if sub:
+                matched = _match_single_name(sub, companies)
+                if matched is not None:
+                    return matched
+
+    return None
 
 
 def compute_notice_hash(
@@ -185,61 +217,143 @@ def fetch_edgar_submissions(cik: str, session: requests.Session) -> dict[str, An
     return resp.json()
 
 
-def _parse_date_flexible(val: str | None) -> str | None:
-    if not val or not val.strip():
+def _parse_date_flexible(val: Any) -> str | None:
+    if val is None:
         return None
-    raw = val.strip()
+    if isinstance(val, dt.datetime):
+        return val.date().isoformat()
+    if isinstance(val, dt.date):
+        return val.isoformat()
+    if isinstance(val, (int, float)):
+        try:
+            serial = int(val)
+            if 20000 <= serial <= 80000:
+                return (_EXCEL_EPOCH + dt.timedelta(days=serial)).isoformat()
+        except (ValueError, OverflowError):
+            return None
+        return None
+
+    raw = str(val).strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        serial = int(raw)
+        if 20000 <= serial <= 80000:
+            return (_EXCEL_EPOCH + dt.timedelta(days=serial)).isoformat()
+    first_part = raw.split(" ")[0].split("T")[0]
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d"):
         try:
-            return dt.datetime.strptime(raw.split(" ")[0], fmt).date().isoformat()
+            return dt.datetime.strptime(first_part, fmt).date().isoformat()
         except ValueError:
             continue
     return None
 
 
-def fetch_ny_warn_notices(
+def _parse_employees(val: Any) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        n = int(val)
+        return n if n >= 0 else None
+    cleaned = re.sub(r"[^0-9]", "", str(val))
+    return int(cleaned) if cleaned else None
+
+
+def _norm_header(cell: Any) -> str:
+    text = re.sub(r"\s+", " ", str(cell or "")).strip().lower()
+    return text
+
+
+def _find_col(headers: list[str], candidates: tuple[str, ...]) -> int | None:
+    for cand in candidates:
+        for idx, h in enumerate(headers):
+            if cand == h or cand in h:
+                return idx
+    return None
+
+
+def parse_ca_warn_xlsx(
+    xlsx_bytes: bytes,
     companies: list[dict[str, Any]],
-    session: requests.Session,
+    *,
     days: int = 120,
+    as_of_date: dt.date | None = None,
 ) -> list[dict[str, Any]]:
-    """Best-effort fetch of public New York State Open Data WARN notices."""
-    cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
-    notices: list[dict[str, Any]] = []
+    """Parse California EDD WARN Report Excel workbook ('Detailed WARN Report' sheet)."""
+    ref_date = as_of_date or dt.date.today()
+    cutoff = (ref_date - dt.timedelta(days=days)).isoformat()
+
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), read_only=True, data_only=True)
     try:
-        resp = session.get(NY_WARN_CSV_URL, timeout=20)
-        if resp.status_code != 200:
-            logger.info("NY WARN CSV returned HTTP %s; skipping.", resp.status_code)
-            return []
-        reader = csv.DictReader(io.StringIO(resp.text))
-        for row in reader:
-            raw_name = (
-                row.get("Company")
-                or row.get("Company Name")
-                or row.get("Employer")
-                or ""
-            ).strip()
-            if not raw_name:
+        target_sheet = None
+        for name in wb.sheetnames:
+            if name.strip().lower() == "detailed warn report":
+                target_sheet = wb[name]
+                break
+        if target_sheet is None:
+            for name in wb.sheetnames:
+                if "detailed" in name.lower() and "warn" in name.lower():
+                    target_sheet = wb[name]
+                    break
+        if target_sheet is None:
+            raise ValueError(f"Could not locate 'Detailed WARN Report' sheet in CA workbook: {wb.sheetnames}")
+
+        headers: list[str] = []
+        col_company: int | None = None
+        col_notice: int | None = None
+        col_effective: int | None = None
+        col_employees: int | None = None
+        col_county: int | None = None
+        col_address: int | None = None
+
+        notices: list[dict[str, Any]] = []
+        for row in target_sheet.iter_rows(values_only=True):
+            if not row:
                 continue
-            matched = match_company(raw_name, companies)
+            if not headers:
+                normed = [_norm_header(c) for c in row]
+                if any("company" in h for h in normed) and any("notice" in h for h in normed):
+                    headers = normed
+                    col_company = _find_col(headers, ("company", "employer"))
+                    col_notice = _find_col(headers, ("notice date", "notice"))
+                    col_effective = _find_col(headers, ("effective date", "effective"))
+                    col_employees = _find_col(headers, ("no. of employees", "employees"))
+                    col_county = _find_col(headers, ("county/parish", "county"))
+                    col_address = _find_col(headers, ("address", "city"))
+                continue
+
+            if col_company is None or col_company >= len(row):
+                continue
+            raw_company = html.unescape(str(row[col_company] or "")).strip()
+            if not raw_company:
+                continue
+
+            matched = match_company(raw_company, companies)
             if not matched:
                 continue
 
             notice_date = _parse_date_flexible(
-                row.get("Date Received") or row.get("Notice Date") or row.get("WARN Date")
+                row[col_notice] if col_notice is not None and col_notice < len(row) else None
             )
             if not notice_date or notice_date < cutoff:
                 continue
 
             effective_date = _parse_date_flexible(
-                row.get("Layoff Date") or row.get("Effective Date")
+                row[col_effective] if col_effective is not None and col_effective < len(row) else None
             )
-            emp_raw = (row.get("Number Affected") or row.get("Employees Affected") or "").replace(",", "").strip()
-            employees = int(emp_raw) if emp_raw.isdigit() else None
-            city = (row.get("City") or row.get("Region") or "").strip()[:80] or None
+            employees = _parse_employees(
+                row[col_employees] if col_employees is not None and col_employees < len(row) else None
+            )
+
+            city: str | None = None
+            if col_county is not None and col_county < len(row) and row[col_county]:
+                city = html.unescape(str(row[col_county])).strip()[:80] or None
+            if not city and col_address is not None and col_address < len(row) and row[col_address]:
+                city = html.unescape(str(row[col_address])).strip()[:80] or None
 
             nhash = compute_notice_hash(
                 company_id=matched["id"],
-                state="NY",
+                state="CA",
                 notice_date=notice_date,
                 effective_date=effective_date,
                 employees_affected=employees,
@@ -248,23 +362,181 @@ def fetch_ny_warn_notices(
             notices.append(
                 {
                     "company_id": matched["id"],
-                    "state": "NY",
+                    "state": "CA",
                     "notice_date": notice_date,
                     "effective_date": effective_date,
                     "employees_affected": employees,
                     "city": city,
-                    "source_url": NY_WARN_CSV_URL,
+                    "source_url": CA_WARN_XLSX_URL,
                     "notice_hash": nhash,
                 }
             )
-    except Exception as exc:
-        logger.warning("NY WARN fetch skipped due to error: %s", exc)
+        return notices
+    finally:
+        wb.close()
+
+
+def parse_tx_warn_xlsx(
+    xlsx_bytes: bytes,
+    companies: list[dict[str, Any]],
+    *,
+    days: int = 120,
+    as_of_date: dt.date | None = None,
+) -> list[dict[str, Any]]:
+    """Parse Texas TWC 2026 WARN Act Listings Excel workbook."""
+    ref_date = as_of_date or dt.date.today()
+    cutoff = (ref_date - dt.timedelta(days=days)).isoformat()
+
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), read_only=True, data_only=True)
+    try:
+        sheet = wb.worksheets[0]
+        headers: list[str] = []
+        col_company: int | None = None
+        col_notice: int | None = None
+        col_effective: int | None = None
+        col_employees: int | None = None
+        col_city: int | None = None
+        col_county: int | None = None
+
+        notices: list[dict[str, Any]] = []
+        for row in sheet.iter_rows(values_only=True):
+            if not row:
+                continue
+            if not headers:
+                normed = [_norm_header(c) for c in row]
+                if any("job_site_name" in h or "company" in h for h in normed) and any(
+                    "notice" in h for h in normed
+                ):
+                    headers = normed
+                    col_company = _find_col(headers, ("job_site_name", "company", "employer"))
+                    col_notice = _find_col(headers, ("notice_date", "notice date", "wfdd_received_date"))
+                    col_effective = _find_col(headers, ("layoff_date", "effective_date", "effective"))
+                    col_employees = _find_col(headers, ("total_layoff_number", "employees", "affected"))
+                    col_city = _find_col(headers, ("city_name", "city"))
+                    col_county = _find_col(headers, ("county_name", "county"))
+                continue
+
+            if col_company is None or col_company >= len(row):
+                continue
+            raw_company = html.unescape(str(row[col_company] or "")).replace("\n", " ").strip()
+            if not raw_company:
+                continue
+
+            matched = match_company(raw_company, companies)
+            if not matched:
+                continue
+
+            notice_date = _parse_date_flexible(
+                row[col_notice] if col_notice is not None and col_notice < len(row) else None
+            )
+            if not notice_date or notice_date < cutoff:
+                continue
+
+            effective_date = _parse_date_flexible(
+                row[col_effective] if col_effective is not None and col_effective < len(row) else None
+            )
+            employees = _parse_employees(
+                row[col_employees] if col_employees is not None and col_employees < len(row) else None
+            )
+
+            city: str | None = None
+            if col_city is not None and col_city < len(row) and row[col_city]:
+                city = html.unescape(str(row[col_city])).replace("\n", " ").strip()[:80] or None
+            if not city and col_county is not None and col_county < len(row) and row[col_county]:
+                city = html.unescape(str(row[col_county])).replace("\n", " ").strip()[:80] or None
+
+            nhash = compute_notice_hash(
+                company_id=matched["id"],
+                state="TX",
+                notice_date=notice_date,
+                effective_date=effective_date,
+                employees_affected=employees,
+                city=city,
+            )
+            notices.append(
+                {
+                    "company_id": matched["id"],
+                    "state": "TX",
+                    "notice_date": notice_date,
+                    "effective_date": effective_date,
+                    "employees_affected": employees,
+                    "city": city,
+                    "source_url": TX_WARN_XLSX_URL,
+                    "notice_hash": nhash,
+                }
+            )
+        return notices
+    finally:
+        wb.close()
+
+
+def fetch_ca_warn_notices(
+    companies: list[dict[str, Any]],
+    session: requests.Session,
+    days: int = 120,
+) -> list[dict[str, Any]]:
+    """Fetch and parse live California EDD WARN Report XLSX."""
+    resp = session.get(CA_WARN_XLSX_URL, timeout=REQUEST_TIMEOUT_S)
+    resp.raise_for_status()
+    return parse_ca_warn_xlsx(resp.content, companies, days=days)
+
+
+def fetch_tx_warn_notices(
+    companies: list[dict[str, Any]],
+    session: requests.Session,
+    days: int = 120,
+) -> list[dict[str, Any]]:
+    """Fetch and parse live Texas TWC 2026 WARN Act Listings XLSX."""
+    resp = session.get(TX_WARN_XLSX_URL, timeout=REQUEST_TIMEOUT_S)
+    resp.raise_for_status()
+    return parse_tx_warn_xlsx(resp.content, companies, days=days)
+
+
+def fetch_state_warn_notices(
+    companies: list[dict[str, Any]],
+    session: requests.Session,
+    days: int = 120,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Fetch CA EDD + TX TWC WARN notices.
+
+    Returns (combined_notices, succeeded_feeds, failed_feeds).
+    """
+    combined: list[dict[str, Any]] = []
+    succeeded = 0
+    failed = 0
+
+    for label, fn in (
+        ("CA EDD", fetch_ca_warn_notices),
+        ("TX TWC", fetch_tx_warn_notices),
+    ):
+        try:
+            rows = fn(companies, session, days=days)
+            combined.extend(rows)
+            succeeded += 1
+            logger.info("%s WARN feed parsed: %d matched notices.", label, len(rows))
+        except Exception as exc:
+            failed += 1
+            logger.warning("%s WARN fetch failed: %s", label, exc)
+
+    return combined, succeeded, failed
+
+
+def fetch_ny_warn_notices(
+    companies: list[dict[str, Any]],
+    session: requests.Session,
+    days: int = 120,
+) -> list[dict[str, Any]]:
+    """Deprecated compatibility wrapper; NY Socrata CSV retired (HTTP 410).
+
+    Delegates to live CA EDD + TX TWC feeds so legacy callers/tests continue working.
+    """
+    notices, _ok, _err = fetch_state_warn_notices(companies, session, days=days)
     return notices
 
 
 def main() -> int:
     configure_logging()
-    parser = argparse.ArgumentParser(description="Ingest SEC EDGAR 8-K and WARN notices.")
+    parser = argparse.ArgumentParser(description="Ingest SEC EDGAR 8-K and CA/TX WARN notices.")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of companies polled.")
     parser.add_argument("--days", type=int, default=90, help="Lookback window in days.")
     parser.add_argument("--skip-sec", action="store_true", help="Skip SEC EDGAR 8-K fetch.")
@@ -328,7 +600,7 @@ def main() -> int:
                 dry_companies, warn_session, days=max(args.days, 90)
             )
             logger.info(
-                "WARN dry-run finished: %d matching notices found across %d companies.",
+                "WARN dry-run finished: %d matching CA/TX notices found across %d companies.",
                 len(notices),
                 len(dry_companies),
             )
@@ -389,7 +661,15 @@ def main() -> int:
         )
         warn_session = requests.Session()
         warn_session.headers.update({"User-Agent": DEFAULT_USER_AGENT})
-        notices = fetch_ny_warn_notices(warn_companies, warn_session, days=max(args.days, 90))
+        notices, warn_ok, warn_fail = fetch_state_warn_notices(
+            warn_companies, warn_session, days=max(args.days, 120)
+        )
+        if warn_ok == 0 and warn_fail > 0:
+            logger.error(
+                "WARN ingestion failed loudly: all %d state feeds (CA EDD, TX TWC) failed.",
+                warn_fail,
+            )
+            return 1
         if notices:
             deduped_notices = list({n["notice_hash"]: n for n in notices}.values())
             supabase.table("warn_notices").upsert(

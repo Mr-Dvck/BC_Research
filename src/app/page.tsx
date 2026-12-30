@@ -43,19 +43,19 @@ export default async function HomePage() {
             <Radar className="w-3.5 h-3.5" />
             <span>{movers.trackedCount}+ Tracked Companies</span>
             <span className="text-zinc-600">•</span>
-            <span>ATS + SEC 8-K + NY WARN</span>
+            <span>ATS + SEC 8-K + CA &amp; TX WARN</span>
           </div>
 
           <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-white leading-[1.06]">
-            Daily Corporate Hiring Velocity, SEC 8-K Filings &amp; NY WARN
+            Daily Corporate Hiring Velocity, SEC 8-K Filings &amp; CA/TX WARN
             Tracking.
           </h1>
 
           <p className="text-base sm:text-lg text-zinc-400 leading-relaxed">
             BC Research joins three public corporate data streams — daily ATS
             job-board snapshots (Greenhouse, Lever, Ashby), SEC EDGAR Form 8-K
-            restructuring filings, and New York WARN Act layoff notices (NY
-            only) — into a daily{" "}
+            restructuring filings, and California &amp; Texas WARN Act layoff
+            notices — into a daily{" "}
             <strong className="text-white">BC Signal Score</strong> once 30 days
             of history are collected.
           </p>
@@ -119,16 +119,15 @@ export default async function HomePage() {
           <div className="flex items-center justify-between">
             <ShieldCheck className="w-5 h-5 text-amber-300" />
             <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
-              Source 03 · NY Only · 0–15 pts
+              Source 03 · CA &amp; TX · 0–15 pts
             </span>
           </div>
           <h2 className="text-base font-bold text-white">
-            WARN Layoff Notices (New York Only)
+            WARN Layoff Notices (California &amp; Texas)
           </h2>
           <p className="text-xs text-zinc-400 leading-relaxed">
-            Public New York State WARN Act layoff notices (currently New York
-            only) matched deterministically against tracked corporate entities.
-            Zero PII.
+            Public California EDD and Texas TWC WARN Act layoff notices matched
+            deterministically against tracked corporate entities. Zero PII.
           </p>
         </div>
       </section>
@@ -305,9 +304,9 @@ export default async function HomePage() {
           </h2>
           <p className="text-sm text-zinc-400 leading-relaxed">
             Paid plans are paused while we accumulate our initial 30-day
-            historical baseline across ATS job boards, SEC 8-K filings, and New
-            York WARN notices. Leave your email to get notified when digests and
-            Pro alerts launch.
+            historical baseline across ATS job boards, SEC 8-K filings, and
+            California &amp; Texas WARN notices. Leave your email to get
+            notified when digests and Pro alerts launch.
           </p>
         </div>
         <div className="lg:col-span-5">

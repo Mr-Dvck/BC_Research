@@ -31,7 +31,7 @@ export function PricingCards() {
               "Public lookups across 400+ tracked companies",
               "On-demand Greenhouse, Lever, and Ashby board lookup",
               "Daily ATS open-role snapshots and SEC EDGAR 8-K filings",
-              "New York WARN Act layoff notice matching (NY only)",
+              "California & Texas WARN Act layoff notice matching",
             ].map((f) => (
               <li key={f} className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
@@ -74,7 +74,7 @@ export function PricingCards() {
           <ul className="space-y-2.5 pt-2 border-t border-white/10 text-xs text-zinc-300">
             {[
               "Daily email alerts for up to 25 watched companies",
-              "Triggered on >=15% 14-day role drops, SEC 8-K Item 2.05, or NY WARN",
+              "Triggered on >=15% 14-day role drops, SEC 8-K Item 2.05, or CA/TX WARN",
               "90-day department breakdowns (Engineering vs. Sales/GTM)",
               "CSV export of daily derived BC Signal Scores",
             ].map((f) => (

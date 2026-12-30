@@ -789,3 +789,83 @@ def test_ingest_sec_warn_skip_sec_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mod.main() == 0
     assert sec_called is False
     assert warn_called is False
+
+
+# ---------------------------------------------------------------------------
+# 7. CA EDD & TX TWC WARN XLSX parsers, DBA matching & unsubscribe tokens
+# ---------------------------------------------------------------------------
+
+
+def _build_xlsx_bytes(sheet_title: str, rows: list[list[Any]]) -> bytes:
+    import io
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+    for r in rows:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
+
+
+def test_ingest_sec_warn_dba_matching() -> None:
+    mod = _import_pipeline_module("ingest_sec_warn")
+    companies = [
+        {"id": 1, "slug": "miro", "name": "Miro"},
+        {"id": 2, "slug": "stripe", "name": "Stripe"},
+    ]
+    matched = mod.match_company("Realtime Board, Inc dba Miro", companies)
+    assert matched is not None and matched["id"] == 1
+    assert mod.match_company("Unknown Corp dba Something Else", companies) is None
+
+
+def test_parse_ca_and_tx_warn_xlsx() -> None:
+    mod = _import_pipeline_module("ingest_sec_warn")
+    today = dt.date(2026, 12, 30)
+    companies = [
+        {"id": 10, "slug": "stripe", "name": "Stripe"},
+        {"id": 20, "slug": "miro", "name": "Miro"},
+    ]
+
+    ca_bytes = _build_xlsx_bytes(
+        "Detailed WARN Report ",
+        [
+            ["WARN Report Summary Note"],
+            ["County/Parish", "Notice\nDate", "Processed\nDate", "Effective \nDate", "Company", "Layoff/\nClosure", "No. Of\nEmployees", "Address"],
+            ["San Francisco County", dt.date(2026, 12, 1), dt.date(2026, 12, 2), dt.date(2027, 2, 1), "Stripe, Inc.", "Layoff Permanent", 85, "San Francisco CA"],
+            ["Los Angeles County", dt.date(2025, 1, 1), dt.date(2025, 1, 2), dt.date(2025, 3, 1), "Stripe, Inc.", "Layoff Permanent", 20, "LA CA"],
+        ],
+    )
+    ca_rows = mod.parse_ca_warn_xlsx(ca_bytes, companies, days=120, as_of_date=today)
+    assert len(ca_rows) == 1
+    assert ca_rows[0]["company_id"] == 10
+    assert ca_rows[0]["state"] == "CA"
+    assert ca_rows[0]["employees_affected"] == 85
+    assert ca_rows[0]["notice_date"] == "2026-12-01"
+
+    tx_bytes = _build_xlsx_bytes(
+        "Sheet1",
+        [
+            ["NOTICE_DATE", "JOB_SITE_NAME", "COUNTY_NAME", "WDA_NAME", "TOTAL_LAYOFF_NUMBER", "LayOff_Date", "WFDD_RECEIVED_DATE", "CITY_NAME"],
+            [dt.date(2026, 12, 10), "Realtime Board, Inc dba Miro", "Travis", "Capital Area", 41, dt.date(2027, 2, 10), dt.date(2026, 12, 11), "Austin"],
+        ],
+    )
+    tx_rows = mod.parse_tx_warn_xlsx(tx_bytes, companies, days=120, as_of_date=today)
+    assert len(tx_rows) == 1
+    assert tx_rows[0]["company_id"] == 20
+    assert tx_rows[0]["state"] == "TX"
+    assert tx_rows[0]["employees_affected"] == 41
+    assert tx_rows[0]["city"] == "Austin"
+
+
+def test_unsubscribe_token_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
+    common = _import_pipeline_module("common")
+    monkeypatch.setenv("UNSUBSCRIBE_SECRET", "unit-test-secret-key-123456")
+    tok = common.create_unsubscribe_token("Analyst@Example.com ")
+    assert "." in tok
+    api_url, page_url = common.build_unsubscribe_urls("Analyst@Example.com ")
+    assert "/api/unsubscribe?token=" in api_url
+    assert "/unsubscribe?token=" in page_url

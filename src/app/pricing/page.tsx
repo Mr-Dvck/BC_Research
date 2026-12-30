@@ -4,7 +4,7 @@ import { PricingCards } from "@/components/PricingCards";
 export const metadata: Metadata = {
   title: "Pricing & Waitlist",
   description:
-    "BC Research Signal is currently free while we collect our initial 30-day baseline across public ATS job boards, SEC EDGAR 8-K filings, and New York WARN notices. Join the Pro waitlist.",
+    "BC Research Signal is currently free while we collect our initial 30-day baseline across public ATS job boards, SEC EDGAR 8-K filings, and California & Texas WARN notices. Join the Pro waitlist.",
 };
 
 export default function PricingPage() {

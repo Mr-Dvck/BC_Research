@@ -29,7 +29,7 @@ export async function generateMetadata({
   const year = new Date().getFullYear();
   return {
     title: `${company.name} Hiring Velocity & SEC 8-K Tracker (${year})`,
-    description: `Daily ${company.name} open roles by department (${company.ats_provider}), SEC EDGAR 8-K restructuring filings, and New York WARN Act notices (NY only).`,
+    description: `Daily ${company.name} open roles by department (${company.ats_provider}), SEC EDGAR 8-K restructuring filings, and California & Texas WARN Act notices.`,
   };
 }
 
@@ -232,7 +232,7 @@ export default async function CompanyProfilePage({
                 </span>
               </div>
               <div className="flex justify-between text-zinc-400">
-                <span>NY WARN Trigger (max 15)</span>
+                <span>CA/TX WARN Trigger (max 15)</span>
                 <span className="text-white">
                   {company.signals_json.components.warn_act}
                 </span>
@@ -242,7 +242,7 @@ export default async function CompanyProfilePage({
         </div>
       </section>
 
-      {/* SEC EDGAR & NY WARN TIMELINE */}
+      {/* SEC EDGAR & CA/TX WARN TIMELINE */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="rounded-2xl p-6 bg-[#15171e] border border-white/10 space-y-4">
           <div className="flex items-center gap-2">
@@ -286,14 +286,15 @@ export default async function CompanyProfilePage({
           <div className="flex items-center gap-2">
             <FileWarning className="w-4 h-4 text-rose-400" />
             <h2 className="text-base font-bold text-white">
-              WARN Layoff Notices (New York Only)
+              WARN Layoff Notices (California &amp; Texas)
             </h2>
           </div>
 
           {warnNotices.length === 0 ? (
             <p className="text-xs font-mono text-zinc-500">
-              No matched New York WARN Act notices recorded in the last 90 days
-              (WARN coverage currently includes New York only).
+              No matched California or Texas WARN Act notices recorded in the
+              active lookback window (WARN coverage currently includes
+              California &amp; Texas).
             </p>
           ) : (
             <div className="space-y-3">

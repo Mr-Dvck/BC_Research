@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import logging
 import os
 import re
+import smtplib
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
@@ -156,52 +162,194 @@ def normalize_company_name(name: str) -> str:
     return text
 
 
+def create_unsubscribe_token(email: str) -> str:
+    """Create HMAC-SHA256 signed unsubscribe token matching src/lib/unsubscribe.ts."""
+    load_env()
+    secret = (
+        os.getenv("UNSUBSCRIBE_SECRET") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or ""
+    ).strip()
+    if not secret:
+        raise RuntimeError(
+            "Missing UNSUBSCRIBE_SECRET or SUPABASE_SERVICE_ROLE_KEY for unsubscribe signing."
+        )
+    normalized = (email or "").strip().lower()
+    payload_b64 = base64.urlsafe_b64encode(normalized.encode("utf-8")).rstrip(b"=").decode("ascii")
+    sig = hmac.new(secret.encode("utf-8"), normalized.encode("utf-8"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+    return f"{payload_b64}.{sig_b64}"
+
+
+def build_unsubscribe_urls(email: str) -> tuple[str, str]:
+    """Return (api_one_click_url, human_page_url) for a subscriber email."""
+    load_env()
+    site_url = (os.getenv("NEXT_PUBLIC_SITE_URL") or "https://bcresearch.net").strip().rstrip("/")
+    token = create_unsubscribe_token(email)
+    encoded = quote(token, safe="")
+    return (
+        f"{site_url}/api/unsubscribe?token={encoded}",
+        f"{site_url}/unsubscribe?token={encoded}",
+    )
+
+
+def _decorate_with_unsubscribe(
+    recipient: str,
+    html_body: str,
+    text_body: str | None,
+) -> tuple[str, str | None, dict[str, str]]:
+    """Attach RFC 8058 List-Unsubscribe headers and a one-click footer link if secret exists."""
+    secret = (
+        os.getenv("UNSUBSCRIBE_SECRET") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or ""
+    ).strip()
+    if not secret or "@" not in recipient:
+        return html_body, text_body, {}
+    try:
+        api_url, page_url = build_unsubscribe_urls(recipient)
+    except Exception:
+        return html_body, text_body, {}
+    headers = {
+        "List-Unsubscribe": f"<{api_url}>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    footer_html = (
+        "<hr style='border:none;border-top:1px solid #262936;margin:20px 0 10px 0;' />"
+        f"<p style='font-size:11px;color:#9ca3af;margin:0;'>"
+        f"<a href='{page_url}' style='color:#fbbf24;'>Unsubscribe in one click</a></p>"
+    )
+    next_html = f"{html_body}{footer_html}"
+    next_text = f"{text_body}\n\nUnsubscribe in one click: {page_url}" if text_body else None
+    return next_html, next_text, headers
+
+
+def _send_via_smtp(
+    *,
+    from_email: str,
+    recipients: list[str],
+    subject: str,
+    html_body: str,
+    text_body: str | None,
+    extra_headers: dict[str, str],
+) -> bool:
+    smtp_host = (os.getenv("SMTP_HOST") or "").strip()
+    smtp_user = (os.getenv("SMTP_USER") or "").strip()
+    smtp_pass = (os.getenv("SMTP_PASS") or "").strip()
+    if not (smtp_host and smtp_user and smtp_pass):
+        return False
+
+    port = int((os.getenv("SMTP_PORT") or "587").strip())
+    msg = EmailMessage()
+    msg["From"] = from_email
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    for hk, hv in extra_headers.items():
+        msg[hk] = hv
+
+    if text_body:
+        msg.set_content(text_body)
+        msg.add_alternative(html_body, subtype="html")
+    else:
+        msg.set_content("View this email in an HTML-capable client.")
+        msg.add_alternative(html_body, subtype="html")
+
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(smtp_host, port, timeout=15) as server:
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, port, timeout=15) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        return True
+    except Exception as exc:
+        logger.warning("SMTP email dispatch failed: %s", type(exc).__name__)
+        return False
+
+
+def send_email(
+    to: str | list[str],
+    subject: str,
+    html: str,
+    text: str | None = None,
+    *,
+    include_unsubscribe: bool = True,
+) -> bool:
+    """Send an email via Resend API with SMTP fallback and automatic unsubscribe headers."""
+    load_env()
+    recipients = [to] if isinstance(to, str) else list(to)
+    recipients = [r.strip().lower() for r in recipients if r and r.strip()]
+    if not recipients:
+        return False
+
+    from_email = (
+        os.getenv("RESEND_FROM_EMAIL")
+        or os.getenv("SMTP_FROM_EMAIL")
+        or "BC Research <alerts@bcresearch.net>"
+    ).strip()
+
+    final_html = html
+    final_text = text
+    extra_headers: dict[str, str] = {}
+    if include_unsubscribe and len(recipients) == 1:
+        final_html, final_text, extra_headers = _decorate_with_unsubscribe(
+            recipients[0], html, text
+        )
+
+    api_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    if api_key:
+        payload: dict[str, object] = {
+            "from": from_email,
+            "to": recipients,
+            "subject": subject,
+            "html": final_html,
+        }
+        if final_text:
+            payload["text"] = final_text
+        if extra_headers:
+            payload["headers"] = extra_headers
+
+        try:
+            resp = requests.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": DEFAULT_USER_AGENT,
+                },
+                json=payload,
+                timeout=15,
+            )
+            if 200 <= resp.status_code < 300:
+                return True
+            logger.warning("Resend email dispatch failed with HTTP %s", resp.status_code)
+            return False
+        except requests.RequestException as exc:
+            logger.warning("Resend email dispatch network error: %s", type(exc).__name__)
+            return False
+
+    if (
+        (os.getenv("SMTP_HOST") or "").strip()
+        and (os.getenv("SMTP_USER") or "").strip()
+        and (os.getenv("SMTP_PASS") or "").strip()
+    ):
+        return _send_via_smtp(
+            from_email=from_email,
+            recipients=recipients,
+            subject=subject,
+            html_body=final_html,
+            text_body=final_text,
+            extra_headers=extra_headers,
+        )
+
+    logger.warning("Neither RESEND_API_KEY nor SMTP credentials configured; skipping email dispatch.")
+    return False
+
+
 def send_resend_email(
     to: str | list[str],
     subject: str,
     html: str,
     text: str | None = None,
 ) -> bool:
-    """Send an email via Resend REST API. Never logs API keys."""
-    load_env()
-    api_key = (os.getenv("RESEND_API_KEY") or "").strip()
-    if not api_key:
-        logger.warning("RESEND_API_KEY not configured; skipping email dispatch.")
-        return False
-
-    from_email = (
-        os.getenv("RESEND_FROM_EMAIL") or "BC Research <alerts@bcresearch.net>"
-    ).strip()
-
-    recipients = [to] if isinstance(to, str) else list(to)
-    recipients = [r.strip() for r in recipients if r and r.strip()]
-    if not recipients:
-        return False
-
-    payload: dict[str, object] = {
-        "from": from_email,
-        "to": recipients,
-        "subject": subject,
-        "html": html,
-    }
-    if text:
-        payload["text"] = text
-
-    try:
-        resp = requests.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": DEFAULT_USER_AGENT,
-            },
-            json=payload,
-            timeout=15,
-        )
-        if 200 <= resp.status_code < 300:
-            return True
-        logger.warning("Resend email dispatch failed with HTTP %s", resp.status_code)
-        return False
-    except requests.RequestException as exc:
-        logger.warning("Resend email dispatch network error: %s", type(exc).__name__)
-        return False
+    """Backward-compatible wrapper delegating to send_email() (Resend + SMTP fallback)."""
+    return send_email(to=to, subject=subject, html=html, text=text, include_unsubscribe=True)
