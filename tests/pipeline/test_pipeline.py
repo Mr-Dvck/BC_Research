@@ -901,3 +901,84 @@ def test_tx_warn_url_year_and_missing_404_warning(caplog: pytest.LogCaptureFixtu
 
     assert rows == []
     assert any("2027" in rec.message and "404" in rec.message for rec in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# 8. xAI client, Exhibit 99.1 discovery, numeric grounding & hard cap
+# ---------------------------------------------------------------------------
+
+
+def test_xai_client_default_model_and_missing_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    llm = _import_pipeline_module("llm_client")
+    assert llm.DEFAULT_XAI_MODEL == "grok-4.7"
+    monkeypatch.delenv("XAI_MODEL", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    # Prevent load_env from reloading .env.local during this isolated test
+    monkeypatch.setattr(llm, "load_env", lambda: None)
+    assert llm.get_xai_model() == "grok-4.7"
+    with pytest.raises(llm.LlmNotConfiguredError):
+        llm.generate_xai_text("sys", "user")
+
+
+def test_find_exhibit_99_1_url() -> None:
+    mod = _import_pipeline_module("summarize_8k")
+    index_html = """
+    <html><body>
+      <table class="tableFile">
+        <tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>
+        <tr>
+          <td>1</td>
+          <td>FORM 8-K</td>
+          <td><a href="/ix?doc=/Archives/edgar/data/1234/0001234/doc8k.htm">doc8k.htm</a></td>
+          <td>8-K</td>
+          <td>25000</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>EXHIBIT 99.1 PRESS RELEASE</td>
+          <td><a href="/Archives/edgar/data/1234/0001234/ex99-1.htm">ex99-1.htm</a></td>
+          <td>EX-99.1</td>
+          <td>12000</td>
+        </tr>
+      </table>
+    </body></html>
+    """
+    assert mod.resolve_sec_href("/ix?doc=/Archives/edgar/data/1234/0001234/doc8k.htm") == (
+        "https://www.sec.gov/Archives/edgar/data/1234/0001234/doc8k.htm"
+    )
+    assert mod.find_exhibit_99_1_url(index_html) == (
+        "https://www.sec.gov/Archives/edgar/data/1234/0001234/ex99-1.htm"
+    )
+    assert mod.find_exhibit_99_1_url("<table class='tableFile'></table>") is None
+
+
+def test_validate_summary_numbers_rejects_hallucinated_numbers() -> None:
+    mod = _import_pipeline_module("summarize_8k")
+    source = (
+        "Form: 8-K Filing Date: 2026-12-23 Items: 2.05, 5.02 "
+        "The company approved restructuring charges of approximately $12.5 million "
+        "and expects to reduce headcount by 15%, affecting 1,200 employees."
+    )
+    ok_summary = (
+        "In its 2026 Item 2.05 8-K filing, the company disclosed $12.5 million in "
+        "restructuring charges and a 15% reduction affecting 1,200 employees."
+    )
+    valid, bad = mod.validate_summary_numbers(ok_summary, source)
+    assert valid is True and bad == []
+
+    bad_summary_pct = "The company plans to cut 20% of its workforce for $12.5 million."
+    valid2, bad2 = mod.validate_summary_numbers(bad_summary_pct, source)
+    assert valid2 is False and "20" in bad2
+
+    bad_summary_extra = "The restructuring affects 450 employees."
+    valid3, bad3 = mod.validate_summary_numbers(bad_summary_extra, source)
+    assert valid3 is False and "450" in bad3
+
+
+def test_summarize_8k_hard_cap() -> None:
+    mod = _import_pipeline_module("summarize_8k")
+    assert mod.MAX_FILINGS_PER_RUN == 15
+    assert mod.clamp_limit(None) == mod.DEFAULT_LIMIT
+    assert mod.clamp_limit(100) == 15
+    assert mod.clamp_limit(5) == 5
+    assert mod.clamp_limit(0) == 0

@@ -80,6 +80,17 @@ jobs:
           set -euo pipefail
           python pipeline/score_signals.py
 
+      - name: Summarize new SEC EDGAR 8-K filings with xAI (optional)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          XAI_MODEL: ${{ secrets.XAI_MODEL }}
+        run: |
+          set -euo pipefail
+          python pipeline/summarize_8k.py --limit 10 --optional
+
       - name: Report loud failure annotation
         if: failure()
         run: |

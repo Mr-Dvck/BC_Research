@@ -273,8 +273,24 @@ export default async function CompanyProfilePage({
                     </span>
                     <span className="text-zinc-500">{f.filing_date}</span>
                   </div>
-                  {f.summary && (
-                    <p className="text-xs text-zinc-300 mt-1.5">{f.summary}</p>
+                  {f.ai_summary ? (
+                    <div className="mt-2 space-y-1.5">
+                      <p className="text-xs text-zinc-200 leading-relaxed">
+                        {f.ai_summary}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-zinc-400">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/10 border border-amber-400/30 text-amber-300">
+                          AI Summary · Verify in SEC Filing ↗
+                        </span>
+                        {f.summary && f.summary !== f.ai_summary && (
+                          <span className="text-zinc-500">{f.summary}</span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    f.summary && (
+                      <p className="text-xs text-zinc-300 mt-1.5">{f.summary}</p>
+                    )
                   )}
                 </a>
               ))}

@@ -66,6 +66,7 @@ export interface SecFilingRow {
   filing_date: string;
   items: string[];
   summary: string | null;
+  ai_summary?: string | null;
   edgar_url: string;
   created_at: string;
 }
