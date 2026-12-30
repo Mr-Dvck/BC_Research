@@ -42,14 +42,6 @@ export function SiteFooter() {
                 Pricing &amp; Pro Waitlist
               </Link>
             </li>
-            <li>
-              <Link
-                href="/manage"
-                className="hover:text-amber-300 transition-colors"
-              >
-                Manage Subscription
-              </Link>
-            </li>
           </ul>
         </div>
 

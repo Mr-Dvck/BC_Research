@@ -869,3 +869,35 @@ def test_unsubscribe_token_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
     api_url, page_url = common.build_unsubscribe_urls("Analyst@Example.com ")
     assert "/api/unsubscribe?token=" in api_url
     assert "/unsubscribe?token=" in page_url
+
+
+def test_tx_warn_url_year_and_missing_404_warning(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    mod = _import_pipeline_module("ingest_sec_warn")
+    assert mod.get_tx_warn_xlsx_url(2027) == (
+        "https://www.twc.texas.gov/sites/default/files/oei/docs/warn-act-listings-2027-twc.xlsx"
+    )
+
+    class _Fake404Response:
+        status_code = 404
+        content = b""
+
+        def raise_for_status(self) -> None:
+            raise AssertionError("raise_for_status must not be called on HTTP 404")
+
+    class _FakeSession:
+        def get(self, url: str, timeout: int = 20) -> _Fake404Response:
+            assert "warn-act-listings-2027-twc.xlsx" in url
+            return _Fake404Response()
+
+    with caplog.at_level(logging.WARNING, logger="bc_intel.sec_warn"):
+        rows = mod.fetch_tx_warn_notices(
+            [{"id": 1, "slug": "stripe", "name": "Stripe"}],
+            _FakeSession(),  # type: ignore[arg-type]
+            days=120,
+            as_of_date=dt.date(2027, 1, 5),
+        )
+
+    assert rows == []
+    assert any("2027" in rec.message and "404" in rec.message for rec in caplog.records)

@@ -32,7 +32,18 @@ REQUEST_TIMEOUT_S = 20
 
 # Official live public state WARN Act Excel downloads
 CA_WARN_XLSX_URL = "https://edd.ca.gov/siteassets/files/jobs_and_training/warn/warn_report1.xlsx"
-TX_WARN_XLSX_URL = "https://www.twc.texas.gov/sites/default/files/oei/docs/warn-act-listings-2026-twc.xlsx"
+
+
+def get_tx_warn_xlsx_url(year: int | None = None) -> str:
+    """Return the official Texas TWC WARN listings Excel URL for the given year."""
+    target_year = year if year is not None else dt.date.today().year
+    return (
+        f"https://www.twc.texas.gov/sites/default/files/oei/docs/"
+        f"warn-act-listings-{target_year}-twc.xlsx"
+    )
+
+
+TX_WARN_XLSX_URL = get_tx_warn_xlsx_url()
 
 _DBA_SPLIT_RE = re.compile(r"\b(?:d/b/a|dba)\b", re.IGNORECASE)
 _EXCEL_EPOCH = dt.date(1899, 12, 30)
@@ -382,10 +393,12 @@ def parse_tx_warn_xlsx(
     *,
     days: int = 120,
     as_of_date: dt.date | None = None,
+    source_url: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse Texas TWC 2026 WARN Act Listings Excel workbook."""
+    """Parse Texas TWC WARN Act Listings Excel workbook for the active year."""
     ref_date = as_of_date or dt.date.today()
     cutoff = (ref_date - dt.timedelta(days=days)).isoformat()
+    resolved_url = source_url or get_tx_warn_xlsx_url(ref_date.year)
 
     wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), read_only=True, data_only=True)
     try:
@@ -461,7 +474,7 @@ def parse_tx_warn_xlsx(
                     "effective_date": effective_date,
                     "employees_affected": employees,
                     "city": city,
-                    "source_url": TX_WARN_XLSX_URL,
+                    "source_url": resolved_url,
                     "notice_hash": nhash,
                 }
             )
@@ -485,11 +498,28 @@ def fetch_tx_warn_notices(
     companies: list[dict[str, Any]],
     session: requests.Session,
     days: int = 120,
+    *,
+    as_of_date: dt.date | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch and parse live Texas TWC 2026 WARN Act Listings XLSX."""
-    resp = session.get(TX_WARN_XLSX_URL, timeout=REQUEST_TIMEOUT_S)
+    """Fetch and parse live Texas TWC WARN Act Listings XLSX for the current year."""
+    ref_date = as_of_date or dt.date.today()
+    url = get_tx_warn_xlsx_url(ref_date.year)
+    resp = session.get(url, timeout=REQUEST_TIMEOUT_S)
+    if resp.status_code == 404:
+        logger.warning(
+            "Texas TWC WARN file for %d not found (HTTP 404): %s",
+            ref_date.year,
+            url,
+        )
+        return []
     resp.raise_for_status()
-    return parse_tx_warn_xlsx(resp.content, companies, days=days)
+    return parse_tx_warn_xlsx(
+        resp.content,
+        companies,
+        days=days,
+        as_of_date=ref_date,
+        source_url=url,
+    )
 
 
 def fetch_state_warn_notices(

@@ -198,32 +198,35 @@ async function run() {
     assert.equal(afterRow?.status, "unsubscribed", "Subscriber status must update to unsubscribed");
     console.log("PASS: /api/unsubscribe verifies HMAC and updates DB status");
 
-    // 6. Stripe portal validation
-    const portalBad = await fetch(`${BASE_URL}/api/stripe/portal`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "not-an-email" }),
-    });
-    assert.equal(portalBad.status, 400);
+    // 6. Stripe portal route disabled (HTTP 410) on GET and POST
+    const portalGet = await fetch(`${BASE_URL}/api/stripe/portal`);
+    assert.equal(portalGet.status, 410, "GET /api/stripe/portal must return 410");
+    const portalGetJson = await portalGet.json();
+    assert.equal(portalGetJson.disabled, true);
 
-    const portalMissing = await fetch(`${BASE_URL}/api/stripe/portal`, {
+    const portalPost = await fetch(`${BASE_URL}/api/stripe/portal`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: syntheticSubEmail }),
     });
-    assert.equal(portalMissing.status, 404);
-    console.log("PASS: /api/stripe/portal returns 400 on invalid email and 404 when no Stripe profile");
+    assert.equal(portalPost.status, 410, "POST /api/stripe/portal must return 410");
+    const portalPostJson = await portalPost.json();
+    assert.equal(portalPostJson.disabled, true);
+    console.log("PASS: /api/stripe/portal returns 410 (disabled) on GET and POST");
 
-    // 7. New UI routes render cleanly and copy reflects CA & TX WARN
+    // 7. New UI routes render cleanly, /manage has no form/email input, and copy reflects CA & TX WARN
     for (const route of ["/", "/manage", "/unsubscribe", "/pricing"]) {
       const r = await fetch(`${BASE_URL}${route}`);
       assert.equal(r.status, 200, `GET ${route} must return 200`);
     }
+    const manageHtml = await (await fetch(`${BASE_URL}/manage`)).text();
+    assert.ok(!manageHtml.includes("<form"), "/manage must not render a form");
+    assert.ok(!manageHtml.includes('type="email"'), "/manage must not render an email input");
     const homeHtml = await (await fetch(`${BASE_URL}/`)).text();
     assert.ok(homeHtml.includes("California") && homeHtml.includes("Texas"), "Homepage must note CA & TX WARN coverage");
     assert.ok(!homeHtml.includes("New York only"), "Homepage must no longer say New York only");
     assert.ok(!homeHtml.includes("60 Days Before"), "Homepage must not claim 60 Days Before");
-    console.log("PASS: /, /manage, /unsubscribe, /pricing render cleanly with honest CA & TX WARN copy");
+    console.log("PASS: /, /manage (no form), /unsubscribe, /pricing render cleanly with honest CA & TX WARN copy");
   } finally {
     await sb.from("subscribers").delete().eq("email", syntheticSubEmail);
     await sb.from("subscribers").delete().eq("email", foreignEmail);
